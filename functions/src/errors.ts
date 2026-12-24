@@ -1,6 +1,7 @@
 import { Response } from "express"
 
 import { RuleError, RuleErrorCode } from "./engine"
+import { LockExpiredError } from "./handlers/game-lock"
 
 /**
  * Every error response is `{ error: { code, message } }`. Clients act on `code`; `message` is for
@@ -22,7 +23,7 @@ export type ErrorCode =
   | "WRONG_PHASE"
   /** A result is showing: actions resume when the pause is over. */
   | "PAUSED"
-  /** Another request on this game took too long. Retrying is safe. */
+  /** Another request on this game took too long, or this one did. Retrying is safe. */
   | "GAME_BUSY"
   /** The chosen player can't be chosen: dead, term-limited, investigated before... */
   | "INELIGIBLE"
@@ -76,8 +77,18 @@ export function sendError(res: Response, code: ErrorCode, message: string = MESS
   res.status(STATUS[code]).send({ error: { code, message } })
 }
 
-/** Logs the error and sends a generic one: internal details never reach the client. */
+/**
+ * Logs the error and sends a generic one: internal details never reach the client.
+ *
+ * One error isn't internal: a request that stopped before writing because its lock was about to
+ * expire (see assertLockHeld) ends with GAME_BUSY.
+ */
 export function sendInternalError(res: Response, err: unknown): void {
+  if (err instanceof LockExpiredError) {
+    console.warn(err.message)
+    sendError(res, "GAME_BUSY")
+    return
+  }
   console.error(err)
   sendError(res, "INTERNAL")
 }

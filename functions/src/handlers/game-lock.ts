@@ -24,7 +24,17 @@ export const LOCK_MAX_WAIT_MS: number = 15_000
 
 const LOCK_RETRY_MS: number = 100
 
-interface GameLock {
+/**
+ * A request stops writing to its game this long before its lock expires (see assertLockHeld), so
+ * that a write sent just in time still reaches the database before another request can take the
+ * lock.
+ */
+export const LOCK_WRITE_MARGIN_MS: number = 1_000
+
+/** How long the second and last try at releasing a lock may take: the response waits for it. */
+export const RELEASE_RETRY_MAX_MS: number = 3_000
+
+export interface GameLock {
   token: string
   expiresAt: number
 }
@@ -33,55 +43,151 @@ interface GameLock {
 export interface GameLockContext {
   gameCode: string
   token: string | undefined
+  /** When the lock expires if it isn't released first, on this instance's clock. */
+  expiresAt: number
+}
+
+type LockTransaction = (
+  ref: admin.database.Reference,
+  update: (current: any) => any,
+) => Promise<{ committed: boolean; snapshot: admin.database.DataSnapshot }>
+
+/**
+ * How the lock reaches the database. Only tests replace it (see lock.test.ts), to make a
+ * transaction fail the way it does when the database connection drops.
+ */
+export const lockDatabase: { transaction: LockTransaction } = {
+  transaction: (ref: admin.database.Reference, update: (current: any) => any) =>
+    ref.transaction(update),
 }
 
 /**
- * Waits until this request holds the game's lock. Returns the lock token, or undefined
- * if the lock stayed busy for LOCK_MAX_WAIT_MS.
+ * Whether the lock node holds a lock that hasn't expired. Anything else counts as free, including
+ * a node without a numeric `expiresAt`: nothing would ever expire it, and its game would stay
+ * busy for good.
  */
-export async function acquireGameLock(gameCode: string): Promise<string | undefined> {
+function _isHeld(current: any, now: number): current is GameLock {
+  return current !== null && typeof current.expiresAt === "number" && current.expiresAt > now
+}
+
+/**
+ * Waits until this request holds the game's lock. Returns the lock, or undefined if it stayed
+ * busy for LOCK_MAX_WAIT_MS.
+ *
+ * `stopWaiting` is called before each new try, once the lock has been found busy. If it resolves
+ * to true, the request no longer needs the lock: the wait ends and this returns undefined.
+ */
+export async function acquireGameLock(
+  gameCode: string,
+  stopWaiting?: () => Promise<boolean>,
+): Promise<GameLock | undefined> {
   const token: string = randomUUID()
   const ref: admin.database.Reference = admin.database().ref(LOCKS_NODE).child(gameCode)
   const deadline: number = Date.now() + LOCK_MAX_WAIT_MS
+  let failed: boolean = false
 
   while (Date.now() < deadline) {
-    // The transaction may first run with `null` even if a lock exists (nothing cached yet).
-    // Writing a lock then fails on the server, which reruns this with the real value.
-    const result: { committed: boolean; snapshot: admin.database.DataSnapshot } =
-      await ref.transaction((current: GameLock | null) => {
-        const now: number = Date.now()
-        if (current === null || current.expiresAt <= now) {
-          return { token, expiresAt: now + LOCK_TTL_MS }
-        }
-        return undefined // held by another request: abort and retry after a pause
-      })
+    try {
+      // The transaction may first run with `null` even if a lock exists (nothing cached yet).
+      // Writing a lock then fails on the server, which reruns this with the real value.
+      const result: { committed: boolean; snapshot: admin.database.DataSnapshot } =
+        await lockDatabase.transaction(ref, (current: GameLock | null) => {
+          const now: number = Date.now()
+          // Our own token is already there when an earlier try failed after its write had reached
+          // the database (see the catch below). The lock is ours: take it again, so that its
+          // expiry counts from now.
+          if (!_isHeld(current, now) || current.token === token) {
+            return { token, expiresAt: now + LOCK_TTL_MS }
+          }
+          return undefined // held by another request: abort and retry after a pause
+        })
 
-    if (result.committed && result.snapshot.val()?.token === token) {
-      return token
+      const lock: GameLock | null = result.snapshot.val()
+      if (result.committed && lock?.token === token) {
+        return { token, expiresAt: lock.expiresAt }
+      }
+    } catch (err: any) {
+      // A transaction fails when the database connection drops while it's in flight, and its
+      // write may or may not have reached the database. Giving up here would fail the request
+      // and could leave a lock that nobody releases: the next try finds out which it was.
+      if (!failed) console.warn("A game lock transaction failed, trying again", err)
+      failed = true
     }
 
     await sleep(LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS)
+
+    // A check that fails counts as "keep waiting"
+    if (stopWaiting !== undefined && (await stopWaiting().catch(() => false))) {
+      return undefined
+    }
   }
 
   return undefined
 }
 
-/** Releases the lock if this token still holds it. */
+/**
+ * Releases the lock if this token still holds it. If that fails (the database connection
+ * dropped), tries once more, for at most RELEASE_RETRY_MAX_MS: a lock left behind keeps the game
+ * busy until it expires.
+ */
 export async function releaseGameLock(gameCode: string, token: string): Promise<void> {
+  try {
+    await _release(gameCode, token)
+  } catch (err: any) {
+    console.warn("Releasing a game lock failed, trying once more", err)
+    let timer: NodeJS.Timeout | undefined
+    const timeout: Promise<never> = new Promise<never>(
+      (_: unknown, reject: (err: Error) => void) => {
+        timer = setTimeout(
+          () => reject(new Error("Releasing a game lock took too long")),
+          RELEASE_RETRY_MAX_MS,
+        )
+      },
+    )
+    // Releasing twice is harmless: the lock is only removed if this token still holds it
+    await Promise.race([_release(gameCode, token), timeout]).finally(() => clearTimeout(timer))
+  }
+}
+
+async function _release(gameCode: string, token: string): Promise<void> {
   let lostLock: boolean = false
-  await admin
-    .database()
-    .ref(LOCKS_NODE)
-    .child(gameCode)
-    .transaction((current: GameLock | null) => {
+  await lockDatabase.transaction(
+    admin.database().ref(LOCKS_NODE).child(gameCode),
+    (current: GameLock | null) => {
       // `current` may not be the server's value: nothing is cached yet, or it's the unconfirmed
       // write of another request waiting in this instance. So never abort (return undefined)
       // here, which would leave the game locked until the lock expires. Any returned value is
       // checked by the server, which reruns this with the real value if `current` was wrong.
       lostLock = current !== null && current.token !== token
       return lostLock ? current : null // someone else's lock (ours expired): leave it as is
-    })
+    },
+  )
   if (lostLock) {
     console.warn("A request held its game lock past its expiry, and another request took it")
+  }
+}
+
+/** Thrown by assertLockHeld. The request ends with GAME_BUSY (see sendInternalError). */
+export class LockExpiredError extends Error {
+  constructor() {
+    super("A request ran until its game lock was about to expire, and stopped before writing")
+  }
+}
+
+/**
+ * To call right before a request writes to its game. Throws if the request's lock has expired or
+ * is about to: another request may hold the lock by now, and has read a game that this write
+ * would change under it. The request then writes nothing and ends with GAME_BUSY, which clients
+ * retry (a move keeps its actionId, so it can't be played twice).
+ *
+ * This narrows the window in which two requests can write to the same game, but it is not true
+ * fencing. The database doesn't check the lock when it applies the write, so a write that passes
+ * this check and then reaches the database late (a slow connection, a stalled instance) still
+ * goes through. And the expiry is compared with this instance's clock, while the next request
+ * may run in an instance whose clock differs.
+ */
+export function assertLockHeld(lock: GameLockContext): void {
+  if (Date.now() > lock.expiresAt - LOCK_WRITE_MARGIN_MS) {
+    throw new LockExpiredError()
   }
 }
