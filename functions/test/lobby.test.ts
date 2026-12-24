@@ -182,6 +182,7 @@ test("the public games list is unchanged: public games someone is connected to, 
 test("the 11th game a player creates within an hour is refused, until an hour has passed", async () => {
   const uid: string = "keen-creator"
   await write(`gameCreations/${uid}`, null)
+  await write("gameCreations/another-creator", null)
   for (let i: number = 1; i <= 10; i++) {
     const res: ApiResult = await api("newGame", {}, { as: uid })
     assert.equal(res.status, 201, `game ${i}: ${res.body}`)

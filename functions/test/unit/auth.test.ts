@@ -261,6 +261,8 @@ test("names are trimmed, lose their control characters and are cut when too long
 
   assert.equal(cleanDisplayName("  spaced out \t"), "spaced out")
   assert.equal(cleanDisplayName("line\r\nbreak\u0007\u009f"), "linebreak")
+  assert.equal(cleanDisplayName("alice\u200b"), "alice", "a zero-width space")
+  assert.equal(cleanDisplayName("\u202eevil\u2066"), "evil", "text direction marks")
 
   const long: string = "x".repeat(DISPLAY_NAME_MAX_LENGTH + 50)
   assert.equal(cleanDisplayName(long), "x".repeat(DISPLAY_NAME_MAX_LENGTH), "cut, not refused")

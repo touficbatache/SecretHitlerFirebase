@@ -103,6 +103,30 @@ function codes(...list: string[]): { draw: () => string; drawn: () => number } {
   }
 }
 
+test("while a taken code is being claimed, other requests still read its real game", async () => {
+  await putGame("950010", lobby("real-owner"))
+  await write("ongoingGames/950011", null)
+  const { draw } = codes("950010", "950011")
+
+  let claimed: boolean = false
+  const claim: Promise<string | undefined> = claimGameCode(lobby("new-owner"), draw).finally(
+    () => (claimed = true),
+  )
+  // These share the claim's database connection, like other requests in the same instance
+  const reads: Promise<any>[] = []
+  while (!claimed) {
+    reads.push(admin.database().ref("ongoingGames/950010").get())
+    await new Promise<void>((resolve: () => void) => setImmediate(resolve))
+  }
+  assert.equal(await claim, "950011", "the free code was claimed")
+  const owners: string[] = (await Promise.all(reads)).map((game: any) => game.val().ownerId)
+  assert.ok(owners.length > 0)
+  assert.ok(
+    owners.every((owner: string) => owner === "real-owner"),
+    "a request saw the new lobby in place of the real game",
+  )
+})
+
 test("a code that is taken is skipped, and its game is left as it is", async () => {
   await putGame("950001", lobby("first-owner"))
   await putGame("950002", game({ status: "election" }))
@@ -234,6 +258,7 @@ test("the 11th game an account creates within an hour is refused with RATE_LIMIT
   assert.equal(refused.body.error.code, "RATE_LIMITED")
 
   stubAccounts("someone else")
+  await write("gameCreations/account-other", null)
   assert.equal((await call(newGame, "account-other")).status, 201, "other accounts are not")
 })
 

@@ -54,7 +54,10 @@ export async function claimGameCode(
       // fails on the server, which reruns this with the real value. Aborting on another
       // creation's unconfirmed game only skips a code: whether that write succeeds or fails, the
       // code is taken.
-      .transaction((current: unknown) => (current === null ? game : undefined))
+      // The last argument (applyLocally) keeps this unconfirmed write out of the other requests'
+      // reads: when the code is taken, they would see the new lobby in place of the real game
+      // until the server refuses it.
+      .transaction((current: unknown) => (current === null ? game : undefined), undefined, false)
 
     // Only true once the server has stored the game
     if (result.committed) {

@@ -13,14 +13,21 @@ import { sendError, sendInternalError } from "../errors"
 export const DISPLAY_NAME_MAX_LENGTH: number = 32
 
 /**
- * A player's name as it's stored in a game: without control characters or surrounding spaces,
+ * Characters that don't show but change what players see: control characters, zero-width spaces
+ * (two names could look the same) and text direction marks (they can reverse the text around the
+ * name). The joiners that emojis and some scripts need are kept.
+ */
+const HIDDEN_CHARACTERS: RegExp = /[\p{Cc}\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu
+
+/**
+ * A player's name as it's stored in a game: without hidden characters or surrounding spaces,
  * and cut at DISPLAY_NAME_MAX_LENGTH. Returns undefined if nothing visible is left.
  */
 export function cleanDisplayName(name: unknown): string | undefined {
   if (typeof name !== "string") return undefined
 
   // Cut by character, not by UTF-16 unit, so an emoji is never cut in half
-  const cleaned: string = Array.from(name.replace(/\p{Cc}/gu, "").trim())
+  const cleaned: string = Array.from(name.replace(HIDDEN_CHARACTERS, "").trim())
     .slice(0, DISPLAY_NAME_MAX_LENGTH)
     .join("")
     .trim()
