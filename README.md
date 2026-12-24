@@ -162,6 +162,22 @@ A deploy that can't log in fails with a message naming what's missing. The deplo
 the `production` environment on GitHub, where an approval step can be added later (Settings,
 Environments, production, Required reviewers).
 
+## What players can read
+
+The database holds two things about a game:
+
+- `ongoingGames/[GAMECODE]`: the whole game, secrets included (roles, draw pile, hands).
+- `playerViews/[GAMECODE]/[UID]`: what this player may know, and nothing else. Only they can read
+  it. It has the players (with a `role`, `membership` and picture only where the rules let this
+  player know them), the phase, the board, how many policies are left, who has voted, and this
+  player's own `hand`, `ownVote` and `peekedPolicies`.
+
+Every write to a game goes through `commitGame` (`functions/src/game-store.ts`), which rewrites all
+the views in the same atomic write. The rules engine decides what each player may know (`viewFor`).
+
+For now players can also read the whole game, for the apps that don't use the views yet. That
+access will go once they all do: never store a new secret where a database rule lets players read.
+
 ## API description
 
 The API runs in `europe-west1`, next to the database: `https://europe-west1-[project-id].cloudfunctions.net/api/[route]/`. Locally, in the emulator:
@@ -314,6 +330,31 @@ HTTP/1.1 200 OK
 content-type: application/json
 
 { "code": "[GAMECODE]", "pendingTransitionAt": "[SERVER TIME IN MS, IF A PAUSE IS STILL ON]" }
+```
+
+### ==== Get a missing view back ====
+
+Makes the views of a game's players again (see [What players can read](#what-players-can-read)).
+Only needed by an app that finds its own view missing: any request that loads the game does it for a
+game that has none.
+
+**Request:**
+
+`POST /syncView/`
+
+```json
+{
+  "code": "[GAMECODE]"
+}
+```
+
+**Response:**
+
+```http request
+HTTP/1.1 200 OK
+content-type: application/json
+
+{ "code": "[GAMECODE]" }
 ```
 
 ### ==== GAME END ====

@@ -1,0 +1,165 @@
+/**
+ * What each player may see of a game, ready to store: one node per player, that only this player
+ * can read (`playerViews/<code>/<uid>`, see database.rules.json). The full game stays in
+ * `ongoingGames/<code>`.
+ *
+ * The rules engine decides what a player may know (`viewFor`). This only adds the public facts
+ * the rules don't cover (names, settings...), in the same field names as the game node wherever
+ * the meaning is the same. A picture names its player's role, so it follows the role: it's only
+ * in the views of the players who know it.
+ */
+import * as constants from "./constants"
+import { PlayerInfo, PlayerView, Policy, PublicSession, Role, rules, viewFor } from "./engine"
+import { csv, hasStarted, phaseFields, toEngineState } from "./engine-adapter"
+
+/** To raise when the format changes in a way that apps already open can't read. */
+export const PLAYER_VIEW_SCHEMA: number = 1
+
+/** The facts about a game that every player may know, and that the rules engine doesn't have. */
+interface Table {
+  rev: number
+  ownerId: string
+  visibility: string
+  status: string
+  gameType?: string
+  startedAt?: number
+  settings?: Record<string, unknown>
+  pendingTransition?: Record<string, unknown>
+  names: Record<string, string>
+  /** Secret: only for the players whose role the viewer knows. */
+  pictures: Record<string, string>
+}
+
+type StoredView = Record<string, unknown>
+
+/**
+ * Every player's view of a game, by player id. `game` is the game as `getGameData` returns it.
+ */
+export function playerViews(game: any): Record<string, StoredView> {
+  const players: any[] = game[constants.DATABASE_NODE_PLAYERS] ?? []
+  const table: Table = _table(game, players)
+  const ids: string[] = players.map((player: any) => player[constants.DATABASE_NODE_ID])
+
+  if (!hasStarted(game)) {
+    const lobby: StoredView = _stored({
+      ..._tableFields(table),
+      [constants.DATABASE_NODE_STATUS]: table.status,
+      [constants.DATABASE_NODE_PLAYERS]: ids.map((id: string) => ({
+        [constants.DATABASE_NODE_ID]: id,
+        [constants.DATABASE_NODE_NAME]: table.names[id],
+      })),
+    })
+    return Object.fromEntries(ids.map((id: string) => [id, lobby]))
+  }
+
+  const state: ReturnType<typeof toEngineState> = toEngineState(game)
+  return Object.fromEntries(ids.map((id: string) => [id, _encode(viewFor(state, id), table)]))
+}
+
+function _table(game: any, players: any[]): Table {
+  const byId: (field: string) => Record<string, string> = (field: string) =>
+    Object.fromEntries(
+      players.map((player: any) => [player[constants.DATABASE_NODE_ID], player[field]]),
+    )
+  return {
+    rev: game[constants.DATABASE_NODE_REV] ?? 0,
+    ownerId: game[constants.DATABASE_NODE_OWNER_ID],
+    visibility: game[constants.DATABASE_NODE_VISIBILITY],
+    status: game[constants.DATABASE_NODE_STATUS],
+    gameType: game[constants.DATABASE_NODE_GAME_TYPE],
+    startedAt: game[constants.DATABASE_NODE_STARTED_AT],
+    settings: game[constants.DATABASE_NODE_SETTINGS],
+    pendingTransition: game[constants.DATABASE_NODE_PENDING_TRANSITION],
+    names: byId(constants.DATABASE_NODE_NAME),
+    pictures: byId(constants.DATABASE_NODE_ASSET_REFERENCE),
+  }
+}
+
+function _tableFields(table: Table): StoredView {
+  return {
+    schema: PLAYER_VIEW_SCHEMA,
+    [constants.DATABASE_NODE_REV]: table.rev,
+    [constants.DATABASE_NODE_OWNER_ID]: table.ownerId,
+    [constants.DATABASE_NODE_VISIBILITY]: table.visibility,
+    [constants.DATABASE_NODE_GAME_TYPE]: table.gameType,
+    [constants.DATABASE_NODE_STARTED_AT]: table.startedAt,
+    [constants.DATABASE_NODE_SETTINGS]: table.settings,
+    [constants.DATABASE_NODE_PENDING_TRANSITION]: table.pendingTransition,
+  }
+}
+
+/** Takes the engine's view and never its state, so nothing the view leaves out can get in. */
+function _encode(view: PlayerView, table: Table): StoredView {
+  return _stored({
+    ..._tableFields(table),
+    ...phaseFields(view.phase),
+    [constants.DATABASE_NODE_PLAYERS]: view.players.map((player: PlayerInfo) =>
+      _player(player, view, table),
+    ),
+    // The pictures dealt in this game, for the "Game info" window. Sorted, so that the order
+    // doesn't tell who has which.
+    pictures: Object.values(table.pictures)
+      .filter((picture: string | undefined) => picture !== undefined)
+      .sort(),
+    [constants.DATABASE_NODE_EXECUTIVE_ACTIONS]: Object.fromEntries(Object.entries(view.powers)),
+    [constants.DATABASE_NODE_ELECTION_TRACKER]: view.electionTracker,
+    [constants.DATABASE_NODE_LAST_SUCCESSFUL_PRESIDENT_ID]: view.termLimits.presidentId,
+    [constants.DATABASE_NODE_LAST_SUCCESSFUL_CHANCELLOR_ID]: view.termLimits.chancellorId,
+    [constants.DATABASE_NODE_CHAMBER_POLICIES]: {
+      [constants.DATABASE_NODE_BOARD]: view.board,
+      drawPileCount: view.drawPileCount,
+      discardPileCount: view.discardPileCount,
+    },
+    [constants.DATABASE_NODE_CURRENT_SESSION]: view.session && _session(view.session),
+    [constants.DATABASE_NODE_SPECIAL_ELECTION_PLAYER]: view.session?.specialElectionPresidentId,
+    // What only this player knows
+    ownVote: view.ownVote,
+    hand: csv(view.hand as Policy[] | undefined),
+    peekedPolicies: csv(view.peekedPolicies),
+  })
+}
+
+function _player(player: PlayerInfo, view: PlayerView, table: Table): StoredView {
+  const role: Role | undefined = player.role
+  return {
+    [constants.DATABASE_NODE_ID]: player.id,
+    [constants.DATABASE_NODE_NAME]: table.names[player.id],
+    [constants.DATABASE_NODE_IS_EXECUTED]: player.isAlive ? undefined : true,
+    [constants.DATABASE_NODE_IS_INVESTIGATED]: player.wasInvestigated ? true : undefined,
+    [constants.DATABASE_NODE_ROLE]: role,
+    [constants.DATABASE_NODE_ASSET_REFERENCE]:
+      role === undefined ? undefined : table.pictures[player.id],
+    membership: role === undefined ? player.team : rules.teamOf(role),
+  }
+}
+
+function _session(session: PublicSession): StoredView {
+  return {
+    [constants.DATABASE_NODE_PRESIDENT_ID]: session.presidentId,
+    [constants.DATABASE_NODE_IS_SPECIAL_ELECTION]: session.isSpecialElection,
+    [constants.DATABASE_NODE_CHANCELLOR_ID]: session.chancellorId,
+    // Who has voted. How they voted is in `votes`, once everyone has.
+    voted: Object.fromEntries(session.voted.map((id: string) => [id, true])),
+    [constants.DATABASE_NODE_VOTES]: session.votes,
+    [constants.DATABASE_NODE_HAS_SUCCEEDED]: session.passed,
+    [constants.DATABASE_NODE_IS_VETO_REFUSED]: session.vetoRefused,
+    [constants.DATABASE_NODE_ENACTED_POLICY]: session.enactedPolicy,
+    [constants.DATABASE_NODE_BEING_INVESTIGATED_PLAYER_ID]: session.investigatedId,
+    [constants.DATABASE_NODE_EXECUTED_PLAYER_ID]: session.executedId,
+  }
+}
+
+/** The value as the database gives it back: nothing undefined, null or empty, at any depth. */
+function _stored<T>(value: T): T {
+  return (_withoutEmpty(value) ?? {}) as T
+}
+
+function _withoutEmpty(value: unknown): unknown {
+  if (value === null || value === undefined) return undefined
+  if (typeof value !== "object") return value
+  if (Array.isArray(value)) return value.length > 0 ? value.map(_withoutEmpty) : undefined
+  const entries: [string, unknown][] = Object.entries(value)
+    .map(([key, child]: [string, unknown]): [string, unknown] => [key, _withoutEmpty(child)])
+    .filter(([, child]: [string, unknown]) => child !== undefined)
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined
+}

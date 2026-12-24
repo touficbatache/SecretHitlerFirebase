@@ -16,7 +16,12 @@ import {
 export interface PlayerInfo {
   id: string
   isAlive: boolean
-  /** Only when the viewer may know it: their own, their fellow fascists', or once the game ends. */
+  /** Everyone sees that a player was investigated, but only the President sees the result. */
+  wasInvestigated: boolean
+  /**
+   * Only when the viewer may know it: their own, everyone's for a fascist (whoever isn't one of
+   * them is a liberal), or everyone's once the game ends.
+   */
   role?: Role
   /** Known without the role: a player the viewer investigated. */
   team?: Team
@@ -56,15 +61,20 @@ export interface PlayerView {
   discardPileCount: number
   session: PublicSession | undefined
   history: PublicHistoryEntry[]
-  /** The policies the viewer holds right now, as President or Chancellor. */
+  /** The viewer's own ballot, while the vote is on. */
+  ownVote?: boolean
+  /**
+   * The policies the viewer has in front of them: their own hand as President or Chancellor, or
+   * for the President, the two they passed to a Chancellor who asks for a veto.
+   */
   hand?: Policy[]
   /** What the viewer's policy peek showed, while the power is on. */
   peekedPolicies?: Policy[]
 }
 
 /**
- * What one player may see of the game, following the rules: their own role, their fellow
- * fascists (Hitler too, in 5 and 6 player games), the result of their own investigations and
+ * What one player may see of the game, following the rules: their own role, everyone's role for
+ * the fascists (and for Hitler in 5 and 6 player games), the result of their own investigations and
  * the policies in their own hand. The draw pile's order, other players' hands and the votes
  * before everyone has voted stay hidden. Pass an id that isn't a player for a spectator's view.
  */
@@ -78,7 +88,11 @@ export function viewFor(state: GameState, viewerId: string): PlayerView {
   )
 
   const players: PlayerInfo[] = state.players.map((player: Player) => {
-    const info: PlayerInfo = { id: player.id, isAlive: player.isAlive }
+    const info: PlayerInfo = {
+      id: player.id,
+      isAlive: player.isAlive,
+      wasInvestigated: player.wasInvestigated,
+    }
     if (isOver || (viewer !== undefined && knowsRole(state, viewer, player))) {
       info.role = player.role
     } else if (investigatedByViewer.has(player.id)) {
@@ -108,6 +122,11 @@ export function viewFor(state: GameState, viewerId: string): PlayerView {
     ),
   }
 
+  if (isVoteOpen(state)) {
+    const ownVote: boolean | undefined = state.session?.votes[viewerId]
+    if (ownVote !== undefined) view.ownVote = ownVote
+  }
+
   const hand: Policy[] | undefined = handOf(state, viewerId)
   if (hand !== undefined) view.hand = [...hand]
 
@@ -126,11 +145,9 @@ export function viewFor(state: GameState, viewerId: string): PlayerView {
 
 function knowsRole(state: GameState, viewer: Player, player: Player): boolean {
   if (viewer.id === player.id) return true
-  if (viewer.role === "fascist") return player.role !== "liberal"
-  if (viewer.role === "hitler" && hitlerKnowsFascists(state.players.length)) {
-    return player.role === "fascist"
-  }
-  return false
+  // Knowing every fascist is knowing every liberal too
+  if (viewer.role === "fascist") return true
+  return viewer.role === "hitler" && hitlerKnowsFascists(state.players.length)
 }
 
 function isVoteOpen(state: GameState): boolean {
@@ -164,8 +181,11 @@ function handOf(state: GameState, viewerId: string): Policy[] | undefined {
     case "presidentDiscard":
       return session.presidentId === viewerId ? session.presidentPolicies : undefined
     case "chancellorDiscard":
-    case "vetoRequested":
       return session.chancellorId === viewerId ? session.chancellorPolicies : undefined
+    case "vetoRequested":
+      return session.chancellorId === viewerId || session.presidentId === viewerId
+        ? session.chancellorPolicies
+        : undefined
     default:
       return undefined
   }

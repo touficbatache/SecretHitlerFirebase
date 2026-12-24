@@ -1,0 +1,293 @@
+/**
+ * What each player is sent holds nothing they may not know. Runs without the emulators, with
+ * npm run test:engine.
+ */
+import * as assert from "node:assert/strict"
+import { test } from "node:test"
+
+import {
+  Action,
+  apply,
+  ApplyResult,
+  GameState,
+  HistoryEntry,
+  legalActions,
+  Player,
+  Policy,
+  Rng,
+  Role,
+  seededRng,
+  Session,
+  setupGame,
+  shuffle,
+} from "../../src/engine"
+import {
+  databaseUpdates,
+  pendingTransition,
+  toDatabase,
+  toEngineState,
+} from "../../src/engine-adapter"
+import { withChanges } from "../../src/game-store"
+import { playerViews } from "../../src/player-views"
+
+type Views = Record<string, any>
+
+const PICTURES: Record<Role, string[]> = {
+  hitler: ["hitler"],
+  fascist: ["fascist_frog", "fascist_lizard", "fascist_snake"],
+  liberal: ["liberal_1", "liberal_2", "liberal_3", "liberal_4", "liberal_5", "liberal_6"],
+}
+
+/** A game as `getGameData` returns it. Pictures are dealt by role, like startGame does. */
+function gameOf(state: GameState, pictures: Record<string, string>): any {
+  const stored: any = toDatabase(state)
+  return {
+    ...stored,
+    rev: 3,
+    ownerId: state.players[0].id,
+    visibility: "private",
+    gameType: "sevenEight",
+    startedAt: 1000,
+    settings: { hidePicsGameInfo: false, skipLongIntro: true },
+    connected: {},
+    ...(state.next !== undefined ? { pendingTransition: pendingTransition(state, {}, 0) } : {}),
+    players: stored.players.map((player: any) => ({
+      ...player,
+      name: `name of ${player.id}`,
+      assetReference: pictures[player.id],
+    })),
+  }
+}
+
+function dealPictures(players: Player[]): Record<string, string> {
+  const left: Record<Role, string[]> = {
+    hitler: [...PICTURES.hitler],
+    fascist: [...PICTURES.fascist],
+    liberal: [...PICTURES.liberal],
+  }
+  return Object.fromEntries(players.map((p: Player) => [p.id, left[p.role].pop() as string]))
+}
+
+/** Every state of a game played with random legal moves. */
+function* randomGame(players: number, seed: number): Generator<GameState> {
+  const rng: Rng = seededRng(seed)
+  const ids: string[] = Array.from({ length: players }, (_: unknown, i: number) => `p${i}`)
+  let state: GameState = setupGame(ids, rng)
+  yield state
+  while (state.phase.name !== "gameOver") {
+    const legal: Action[] = legalActions(state)
+    const result: ApplyResult = apply(state, legal[Math.floor(rng() * legal.length)], rng)
+    state = result.state as GameState
+    yield state
+  }
+}
+
+const flipped: (policies: Policy[] | undefined) => Policy[] | undefined = (
+  policies: Policy[] | undefined,
+) => policies?.map((p: Policy) => (p === "liberal" ? "fascist" : "liberal"))
+
+/**
+ * The same game as far as `viewerId` may know, with everything they may not know changed. Written
+ * from the rules of the game, not from the code that builds the views.
+ */
+function differentSecrets(
+  state: GameState,
+  pictures: Record<string, string>,
+  viewerId: string,
+  rng: Rng,
+): { state: GameState; pictures: Record<string, string> } {
+  const other: GameState = structuredClone(state)
+  const otherPictures: Record<string, string> = { ...pictures }
+  const viewer: Player = state.players.find((p: Player) => p.id === viewerId) as Player
+  const phase: string = state.phase.name
+
+  const sessions: Session[] = [
+    ...state.history.filter((e: HistoryEntry): e is Session => !("chaos" in e)),
+    ...(state.session !== undefined ? [state.session] : []),
+  ]
+  const investigated: (string | undefined)[] = sessions
+    .filter((s: Session) => s.presidentId === viewerId)
+    .map((s: Session) => s.investigatedId)
+  const knowsRoles: boolean =
+    phase === "gameOver" ||
+    viewer.role === "fascist" ||
+    (viewer.role === "hitler" && state.players.length <= 6)
+
+  if (!knowsRoles) {
+    const unknown: Player[] = other.players.filter(
+      (p: Player) => p.id !== viewerId && !investigated.includes(p.id),
+    )
+    const dealt: [Role, string][] = shuffle(
+      unknown.map((p: Player): [Role, string] => [p.role, pictures[p.id]]),
+      rng,
+    )
+    unknown.forEach((p: Player, i: number) => {
+      p.role = dealt[i][0]
+      otherPictures[p.id] = dealt[i][1]
+    })
+    // An investigation shows the team: whether a fascist is Hitler stays unknown
+    const fascists: Player[] = other.players.filter(
+      (p: Player) => p.id !== viewerId && p.role !== "liberal",
+    )
+    const roles: [Role, string][] = shuffle(
+      fascists.map((p: Player): [Role, string] => [p.role, otherPictures[p.id]]),
+      rng,
+    )
+    fascists.forEach((p: Player, i: number) => {
+      p.role = roles[i][0]
+      otherPictures[p.id] = roles[i][1]
+    })
+  }
+
+  other.drawPile = flipped(other.drawPile) as Policy[]
+  other.discardPile = {
+    liberal: state.discardPile.fascist,
+    fascist: state.discardPile.liberal,
+  }
+  for (const entry of other.history) {
+    if ("chaos" in entry) continue
+    entry.presidentPolicies = flipped(entry.presidentPolicies)
+    entry.chancellorPolicies = flipped(entry.chancellorPolicies)
+    entry.peekedPolicies = flipped(entry.peekedPolicies)
+  }
+  const session: Session | undefined = other.session
+  if (session !== undefined) {
+    const isPresident: boolean = session.presidentId === viewerId
+    const isChancellor: boolean = session.chancellorId === viewerId
+    if (!(isPresident && phase === "presidentDiscard")) {
+      session.presidentPolicies = flipped(session.presidentPolicies)
+    }
+    if (
+      !(isChancellor && phase === "chancellorDiscard") &&
+      !((isChancellor || isPresident) && phase === "vetoRequested")
+    ) {
+      session.chancellorPolicies = flipped(session.chancellorPolicies)
+    }
+    if (!isPresident) session.peekedPolicies = flipped(session.peekedPolicies)
+    if (phase === "voting") {
+      for (const id of Object.keys(session.votes)) {
+        if (id !== viewerId) session.votes[id] = !session.votes[id]
+      }
+    }
+  }
+  return { state: other, pictures: otherPictures }
+}
+
+test("a player's view stays the same when what they may not know changes", () => {
+  let compared: number = 0
+  const phases: Set<string> = new Set()
+  for (let players: number = 5; players <= 10; players++) {
+    for (let seed: number = 1; seed <= 4; seed++) {
+      const rng: Rng = seededRng(seed)
+      let pictures: Record<string, string> | undefined
+      for (const state of randomGame(players, seed * 100 + players)) {
+        pictures ??= dealPictures(state.players)
+        phases.add(state.phase.name)
+        const views: Views = playerViews(gameOf(state, pictures))
+        for (const { id } of state.players) {
+          const changed: ReturnType<typeof differentSecrets> = differentSecrets(
+            state,
+            pictures,
+            id,
+            rng,
+          )
+          assert.deepEqual(
+            playerViews(gameOf(changed.state, changed.pictures))[id],
+            views[id],
+            `${id} in ${state.phase.name}, ${players} players, seed ${seed}`,
+          )
+          compared++
+        }
+      }
+    }
+  }
+  assert.ok(compared > 10_000, `only ${compared} views compared`)
+  assert.equal(phases.size, 11, `phases reached: ${[...phases]}`)
+})
+
+test("a view never has a role without the right to it, nor any field of the full game", () => {
+  const secretKeys: RegExp =
+    /"(drawPile|discardPile|presidentPolicies|chancellorPolicies|policyPeekThreePolicies|sessions|connected)"/
+  for (const players of [5, 7, 10]) {
+    for (const state of randomGame(players, players)) {
+      const views: Views = playerViews(gameOf(state, dealPictures(state.players)))
+      for (const viewer of state.players) {
+        const view: any = views[viewer.id]
+        assert.doesNotMatch(JSON.stringify(view), secretKeys)
+        const known: number = view.players.filter((p: any) => p.role !== undefined).length
+        const knowsAll: boolean =
+          state.phase.name === "gameOver" ||
+          viewer.role === "fascist" ||
+          (viewer.role === "hitler" && players <= 6)
+        assert.equal(known, knowsAll ? players : 1)
+        for (const player of view.players) {
+          assert.equal(player.assetReference === undefined, player.role === undefined)
+        }
+      }
+    }
+  }
+})
+
+test("a view holds only what the database stores as it is", () => {
+  const check: (value: unknown, path: string) => void = (value: unknown, path: string) => {
+    assert.ok(value !== undefined && value !== null, path)
+    if (typeof value !== "object") return
+    const entries: [string, unknown][] = Object.entries(value as object)
+    assert.ok(entries.length > 0, `${path} is empty`)
+    for (const [key, child] of entries) check(child, `${path}/${key}`)
+  }
+  for (const state of randomGame(8, 42)) {
+    for (const [id, view] of Object.entries(
+      playerViews(gameOf(state, dealPictures(state.players))),
+    )) {
+      check(view, id)
+    }
+  }
+})
+
+test("in a lobby everyone sees the same: who is there", () => {
+  const views: Views = playerViews({
+    rev: 2,
+    ownerId: "a",
+    visibility: "public",
+    status: "waiting",
+    electionTracker: 0,
+    createdAt: 5,
+    connected: { a: true, b: true },
+    players: [
+      { id: "a", name: "Ann" },
+      { id: "b", name: "Ben" },
+    ],
+  })
+  const lobby: object = {
+    schema: 1,
+    rev: 2,
+    ownerId: "a",
+    visibility: "public",
+    status: "waiting",
+    players: [
+      { id: "a", name: "Ann" },
+      { id: "b", name: "Ben" },
+    ],
+  }
+  assert.deepEqual(views, { a: lobby, b: lobby })
+  assert.deepEqual(playerViews({ status: "deleted", players: [] }), {})
+})
+
+test("the changes saved to a game and the game its views are made from are the same", () => {
+  for (const players of [5, 8]) {
+    let before: GameState | undefined
+    for (const after of randomGame(players, 7 + players)) {
+      if (before !== undefined) {
+        const pictures: Record<string, string> = dealPictures(after.players)
+        const original: any = gameOf(before, pictures)
+        const copy: any = structuredClone(original)
+        const changed: any = withChanges(original, databaseUpdates(before, after, {}, 0))
+        assert.deepEqual(toEngineState(changed), toEngineState(gameOf(after, pictures)))
+        assert.deepEqual(original, copy, "the game before isn't changed")
+        assert.equal(changed.players[0].name, "name of p0")
+      }
+      before = after
+    }
+  }
+})

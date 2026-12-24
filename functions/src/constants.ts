@@ -13,7 +13,12 @@ export const DATABASE_NODE_ONGOING_GAMES: string = "ongoingGames"
  */
 export const DATABASE_NODE_ACTION_RECEIPTS: string = "actionReceipts"
 
+/** What each player may see of their game, by game code and player id (see player-views.ts). */
+export const DATABASE_NODE_PLAYER_VIEWS: string = "playerViews"
+
 /// Chamber
+/** Counts the writes to the game. A game without it has no player views yet. */
+export const DATABASE_NODE_REV: string = "rev"
 export const DATABASE_NODE_OWNER_ID: string = "ownerId"
 export const DATABASE_NODE_CREATED_AT: string = "createdAt"
 export const DATABASE_NODE_STARTED_AT: string = "startedAt"

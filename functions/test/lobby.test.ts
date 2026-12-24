@@ -29,7 +29,7 @@ for (const [what, code, overrides] of [
   ["started", "940002", started],
 ] as [string, string, Record<string, unknown>][]) {
   test(`a full ${what} game lets its own players back in, and turns others away`, async () => {
-    await putGame(code, game(overrides, 10))
+    await putGame(code, game({ ...overrides, rev: 1 }, 10))
     const before: any = await getGame(code)
 
     for (const member of ["randId0", "randId3", "randId9"]) {
@@ -73,7 +73,7 @@ test("a member who lost their right to read the game gets it back by joining aga
 
 test("joining adds the player and their right to read the game in a single write", async () => {
   const code: string = "940005"
-  await putGame(code, game(waiting, 5))
+  await putGame(code, game({ ...waiting, rev: 1 }, 5))
   const recording: { events: { type: string; data: any }[]; stop: () => void } = recordEvents(
     `ongoingGames/${code}`,
   )
