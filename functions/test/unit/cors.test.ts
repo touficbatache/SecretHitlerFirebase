@@ -6,7 +6,7 @@
  * them. Runs without the emulators, with npm run test:engine.
  */
 import * as assert from "node:assert/strict"
-import { createServer, Server } from "node:http"
+import { createServer, RequestListener, Server } from "node:http"
 import { AddressInfo } from "node:net"
 import { after, before, test } from "node:test"
 
@@ -16,7 +16,8 @@ let server: Server
 let url: string
 
 before(async () => {
-  server = createServer(api)
+  // Express adds what the function expects of a request
+  server = createServer(api as unknown as RequestListener)
   await new Promise<void>((resolve: () => void) => server.listen(0, "127.0.0.1", resolve))
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })

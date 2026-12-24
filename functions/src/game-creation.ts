@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto"
+import { randomInt, randomUUID } from "crypto"
 
 import * as admin from "firebase-admin"
 
@@ -20,16 +20,7 @@ export const GAME_CREATION_WINDOW_MS: number = 60 * 60 * 1000
 
 /** A game code: 6 digits from 1 to 9. */
 export function randomGameCode(): string {
-  const digitCount: number = 6
-  const min: number = 1
-  const max: number = 9
-
-  let generated: string = ""
-  for (let i: number = 0; i < digitCount; i++) {
-    generated += Math.floor(Math.random() * (max + 1 - min) + min).toString()
-  }
-
-  return generated
+  return Array.from({ length: 6 }, () => randomInt(1, 10)).join("")
 }
 
 /**

@@ -14,7 +14,7 @@ export async function appCheckVerification(
   // Temporarily disable AppCheck :
   return
 
-  const appCheckToken: string = req.header("X-Firebase-AppCheck")
+  const appCheckToken: string = req.header("X-Firebase-AppCheck") ?? ""
 
   if (!appCheckToken) {
     sendError(res, "UNAUTHENTICATED")

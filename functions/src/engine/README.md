@@ -13,7 +13,7 @@ backend, and can't use `any`.
 ```ts
 import { apply, legalActions, seededRng, setupGame, viewFor } from "./engine"
 
-const rng = seededRng(42) // or () => Math.random()
+const rng = seededRng(42) // or secureRandom, in the API
 let state = setupGame(["ann", "ben", "cat", "dan", "eva"], rng)
 
 const result = apply(state, { type: "continue" }, rng) // the intro is over
