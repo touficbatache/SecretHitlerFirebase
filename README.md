@@ -166,7 +166,8 @@ Environments, production, Required reviewers).
 
 The database holds two things about a game:
 
-- `ongoingGames/[GAMECODE]`: the whole game, secrets included (roles, draw pile, hands).
+- `ongoingGames/[GAMECODE]`: the whole game, secrets included (roles, draw pile, hands). Only
+  the API can read it, except `connected` (who is online), which the game's players can read.
 - `playerViews/[GAMECODE]/[UID]`: what this player may know, and nothing else. Only they can read
   it. It has the players (with a `role`, `membership` and picture only where the rules let this
   player know them), the phase, the board, how many policies are left, who has voted, and this
@@ -175,8 +176,7 @@ The database holds two things about a game:
 Every write to a game goes through `commitGame` (`functions/src/game-store.ts`), which rewrites all
 the views in the same atomic write. The rules engine decides what each player may know (`viewFor`).
 
-For now players can also read the whole game, for the apps that don't use the views yet. That
-access will go once they all do: never store a new secret where a database rule lets players read.
+Never store a secret where a database rule lets players read.
 
 ## API description
 

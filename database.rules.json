@@ -3,7 +3,6 @@
     "ongoingGames": {
       ".indexOn": ["visibility"],
       "$gameCode": {
-        ".read": "data.child('connected').child(auth.uid).exists()",
         ".write": false,
         "connected": {
           ".read": "auth != null && data.child(auth.uid).exists()",

@@ -71,12 +71,13 @@ before(async () => {
   )
 })
 
-test("only the game's players can read it", async () => {
-  assert.equal(await request("GET", GAME, "alice"), 200)
-  assert.equal(await request("GET", GAME, "bob"), 200, "a player marked offline")
-  assert.equal(await request("GET", GAME, "mallory"), 401, "another user")
-  assert.equal(await request("GET", GAME, null), 401, "signed out")
-  assert.equal(await request("GET", "ongoingGames", "alice"), 401, "the list of all games")
+test("nobody can read the full game, not even its players: it holds every secret", async () => {
+  for (const uid of ["alice", "bob", "mallory", null]) {
+    assert.equal(await request("GET", GAME, uid), 401, `${uid}: the game`)
+    assert.equal(await request("GET", `${GAME}/players`, uid), 401, `${uid}: the roles`)
+    assert.equal(await request("GET", `${GAME}/ownerId`, uid), 401, `${uid}: any other part`)
+    assert.equal(await request("GET", "ongoingGames", uid), 401, `${uid}: the list of games`)
+  }
 })
 
 test("players can only set their own presence, to true or false", async () => {
@@ -94,7 +95,11 @@ test("players can only set their own presence, to true or false", async () => {
     "not a boolean",
   )
   assert.equal(await request("DELETE", `${GAME}/connected/bob`, "bob"), 401, "deleting it")
-  assert.equal(await request("GET", GAME, "bob"), 200, "bob can still read the game")
+  assert.equal(
+    await request("GET", `${GAME}/connected`, "bob"),
+    200,
+    "bob still sees who is online",
+  )
 })
 
 test("presence can't carry a priority", async () => {
@@ -119,6 +124,7 @@ test("players can't write the game itself", async () => {
 
 test("the game's players can read who is online, and nobody else can", async () => {
   assert.equal(await request("GET", `${GAME}/connected`, "alice"), 200)
+  assert.equal(await request("GET", `${GAME}/connected`, "bob"), 200, "a player marked offline")
   assert.equal(await request("GET", `${GAME}/connected`, "mallory"), 401)
   assert.equal(await request("GET", `${GAME}/connected`, null), 401)
 })
