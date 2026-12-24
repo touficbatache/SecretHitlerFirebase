@@ -94,15 +94,17 @@ Actions runs the lint and all the tests on every pull request and on `master`
 
 ## Deploy to production
 
-Every merge to `master` deploys itself: once the tests pass, GitHub Actions deploys the functions
-and the database security rules to the Firebase project (`.github/workflows/ci.yml`). The app
-([SecretHitlerSvelte](https://github.com/touficbatache/SecretHitlerSvelte)) deploys the same way
-from its own repository.
+Every merge to `master` deploys itself: once the tests pass, GitHub Actions deploys the functions,
+then the database security rules, to the Firebase project (`.github/workflows/ci.yml`). The rules
+come second so that new rules never run with old functions, and stay as they were if the functions
+fail to deploy. The app ([SecretHitlerSvelte](https://github.com/touficbatache/SecretHitlerSvelte))
+deploys the same way from its own repository.
 
 To deploy by hand instead, from `functions/`:
 
 ```shell
-firebase deploy --only functions,database --project [PROJECTNAME]
+firebase deploy --only functions --project [PROJECTNAME]
+firebase deploy --only database --project [PROJECTNAME]
 ```
 
 ### Continuous deployment: one-time setup
@@ -185,6 +187,9 @@ content-type: application/json
 { "code": "[GAMECODE]" }
 ```
 
+The player needs a nickname (`INVALID_REQUEST` without one). An account can create 10 games per
+hour, then gets `RATE_LIMITED`.
+
 ### ==== Join a game ====
 
 **Request:**
@@ -205,6 +210,10 @@ content-type: application/json
 
 { "code": "[GAMECODE]" }
 ```
+
+The player needs a nickname (`INVALID_REQUEST` without one). A player who is already in the game
+gets `ALREADY_IN_GAME`, even if the game is full or has started: this is how the app brings a
+player back into their game.
 
 ### ==== Game owner: start the game ====
 
@@ -335,7 +344,7 @@ content-type: application/json
 | Code | Status | Meaning |
 |---|---|---|
 | `UNAUTHENTICATED` | 401 | Not logged in, or the login or App Check token is invalid |
-| `INVALID_REQUEST` | 400 | A field is missing or has the wrong type |
+| `INVALID_REQUEST` | 400 | A field is missing or has the wrong type, or the player has no nickname to create or join a game with |
 | `GAME_NOT_FOUND` | 404 | No game with this code |
 | `NOT_IN_GAME` | 403 | The player isn't in this game |
 | `NOT_OWNER` | 403 | Only the game's owner can do this |
@@ -349,4 +358,5 @@ content-type: application/json
 | `INELIGIBLE` | 422 | This player can't be chosen: dead, term-limited, investigated before... |
 | `INVALID_ACTION` | 422 | This move isn't possible, like discarding a policy that isn't in hand |
 | `NOT_ENOUGH_PLAYERS` | 422 | A game needs at least 5 players |
+| `RATE_LIMITED` | 429 | This account created 10 games in the last hour. It can create another when the oldest is an hour old |
 | `INTERNAL` | 500 | Something went wrong. The details are only in the function logs |

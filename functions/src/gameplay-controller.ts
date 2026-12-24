@@ -2,6 +2,7 @@ import { Request, Response } from "express"
 import * as admin from "firebase-admin"
 import { database } from "firebase-admin"
 
+import { NAME_REQUIRED_MESSAGE } from "./auth/display-name"
 import * as constants from "./constants"
 import { isSimulated } from "./dev-mode"
 import { Action, apply, ApplyResult, GameState, Player, rules, setupGame, shuffle } from "./engine"
@@ -13,6 +14,7 @@ import {
   toEngineState,
 } from "./engine-adapter"
 import { ErrorCode, sendError, sendInternalError, sendRuleError } from "./errors"
+import { claimGameCode, recordGameCreation } from "./game-creation"
 import { GameDataUpdates } from "./handlers/game-data-handler"
 import { ChamberStatus, GameVisibility } from "./objects"
 import { handleCreated, handleSuccess } from "./utils"
@@ -22,56 +24,38 @@ import Reference = database.Reference
 export async function newGame(req: Request, res: Response): Promise<void> {
   try {
     const userId: string = isSimulated(res) ? "randId0" : res.locals.uid
-    const userName: string = isSimulated(res) ? "randName0" : res.locals.name
-    const temp: string = _randomGameCode().toString()
-
-    let gameCreationTries: number = 1
-    while (gameCreationTries <= 3) {
-      const gameCodeAvailable: boolean = !(
-        await admin.database().ref().child(constants.DATABASE_NODE_ONGOING_GAMES).child(temp).get()
-      ).exists()
-      if (gameCodeAvailable) {
-        await admin
-          .database()
-          .ref()
-          .child(constants.DATABASE_NODE_ONGOING_GAMES)
-          .child(temp)
-          .set({
-            [constants.DATABASE_NODE_OWNER_ID]: userId,
-            [constants.DATABASE_NODE_CREATED_AT]: Date.now(),
-            [constants.DATABASE_NODE_PLAYERS]: [_user(userId, userName)],
-            [constants.DATABASE_NODE_CONNECTED]: { [userId]: true },
-            [constants.DATABASE_NODE_VISIBILITY]: GameVisibility.PRIVATE,
-            [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.waiting],
-            [constants.DATABASE_NODE_ELECTION_TRACKER]: 0,
-          })
-
-        handleCreated(res, { code: temp })
-        return
-      } else {
-        gameCreationTries++
-      }
+    const userName: string | undefined = isSimulated(res) ? "randName0" : res.locals.name
+    if (userName === undefined) {
+      sendError(res, "INVALID_REQUEST", NAME_REQUIRED_MESSAGE)
+      return
     }
 
-    sendError(res, "INTERNAL", "No free game code found")
+    // Simulated requests all act as the same player, so they aren't limited
+    if (!isSimulated(res) && !(await recordGameCreation(userId))) {
+      sendError(res, "RATE_LIMITED")
+      return
+    }
+
+    const gameCode: string | undefined = await claimGameCode({
+      [constants.DATABASE_NODE_OWNER_ID]: userId,
+      [constants.DATABASE_NODE_CREATED_AT]: Date.now(),
+      [constants.DATABASE_NODE_PLAYERS]: [_user(userId, userName)],
+      [constants.DATABASE_NODE_CONNECTED]: { [userId]: true },
+      [constants.DATABASE_NODE_VISIBILITY]: GameVisibility.PRIVATE,
+      [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.waiting],
+      [constants.DATABASE_NODE_ELECTION_TRACKER]: 0,
+    })
+    if (gameCode === undefined) {
+      sendError(res, "INTERNAL", "No free game code found")
+      return
+    }
+
+    handleCreated(res, { code: gameCode })
     return
   } catch (err) {
     sendInternalError(res, err)
     return
   }
-}
-
-function _randomGameCode() {
-  const digitCount: number = 6
-  const min: number = 1
-  const max: number = 9
-
-  let generated: string = ""
-  for (let i: number = 0; i < digitCount; i++) {
-    generated += Math.floor(Math.random() * (max + 1 - min) + min).toString()
-  }
-
-  return parseInt(generated)
 }
 
 export async function setGameVisibility(req: Request, res: Response): Promise<void> {
@@ -113,13 +97,25 @@ export async function joinGame(req: Request, res: Response): Promise<void> {
     const userId: string = isSimulated(res)
       ? `randId${res.locals.gameData[constants.DATABASE_NODE_PLAYERS].length}`
       : res.locals.uid
-    const userName: string = isSimulated(res)
-      ? `randName${res.locals.gameData[constants.DATABASE_NODE_PLAYERS].length}`
-      : res.locals.name
     const gameCode: string = res.locals.gameCode
     const gameData: any = res.locals.gameData
 
     const players: any[] = gameData[constants.DATABASE_NODE_PLAYERS]
+    const gameRef: Reference = admin
+      .database()
+      .ref()
+      .child(constants.DATABASE_NODE_ONGOING_GAMES)
+      .child(gameCode)
+
+    // Checked first: joining again is how a player gets back into their game, even a full one
+    if (players.some((player: any) => player[constants.DATABASE_NODE_ID] === userId)) {
+      // Without this flag the database rules don't let the player read their game
+      if (gameData[constants.DATABASE_NODE_CONNECTED]?.[userId] == null) {
+        await gameRef.child(constants.DATABASE_NODE_CONNECTED).child(userId).set(true)
+      }
+      sendError(res, "ALREADY_IN_GAME")
+      return
+    }
 
     // should never be > 10 but just in case...
     if (players.length >= 10) {
@@ -132,33 +128,30 @@ export async function joinGame(req: Request, res: Response): Promise<void> {
       return
     }
 
-    if (players.some((player: any) => player[constants.DATABASE_NODE_ID] === userId)) {
-      sendError(res, "ALREADY_IN_GAME")
-      return
-    }
-
     if (gameData[constants.DATABASE_NODE_STATUS] != ChamberStatus[ChamberStatus.waiting]) {
       sendError(res, "GAME_STARTED")
       return
     }
 
-    const newPlayerRef: Reference = await admin
-      .database()
-      .ref()
-      .child(constants.DATABASE_NODE_ONGOING_GAMES)
-      .child(gameCode)
-      .child(constants.DATABASE_NODE_PLAYERS)
-      .push()
-    await newPlayerRef.setWithPriority(_user(userId, userName), Date.now())
+    // Only checked here: a player already in the game gets back in whatever their name is now
+    const userName: string | undefined = isSimulated(res)
+      ? `randName${players.length}`
+      : res.locals.name
+    if (userName === undefined) {
+      sendError(res, "INVALID_REQUEST", NAME_REQUIRED_MESSAGE)
+      return
+    }
 
-    await admin
-      .database()
-      .ref()
-      .child(constants.DATABASE_NODE_ONGOING_GAMES)
-      .child(gameCode)
-      .child(constants.DATABASE_NODE_CONNECTED)
-      .child(userId)
-      .set(true)
+    // The player and their right to read the game, in one write: a player is never left in the
+    // game without being able to read it
+    const playerKey: string = gameRef.child(constants.DATABASE_NODE_PLAYERS).push().key as string
+    await gameRef.update({
+      [`${constants.DATABASE_NODE_PLAYERS}/${playerKey}`]: {
+        ..._user(userId, userName),
+        ".priority": Date.now(),
+      },
+      [`${constants.DATABASE_NODE_CONNECTED}/${userId}`]: true,
+    })
 
     handleSuccess(res, { code: gameCode })
     return

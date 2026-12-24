@@ -32,6 +32,8 @@ export type ErrorCode =
   | "GAME_FULL"
   | "GAME_STARTED"
   | "NOT_ENOUGH_PLAYERS"
+  /** Too many games created from this account in the last hour. */
+  | "RATE_LIMITED"
   | "INTERNAL"
 
 const STATUS: Record<ErrorCode, number> = {
@@ -50,6 +52,7 @@ const STATUS: Record<ErrorCode, number> = {
   GAME_FULL: 409,
   GAME_STARTED: 409,
   NOT_ENOUGH_PLAYERS: 422,
+  RATE_LIMITED: 429,
   INTERNAL: 500,
 }
 
@@ -69,6 +72,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   GAME_FULL: "The game is full",
   GAME_STARTED: "The game has already started",
   NOT_ENOUGH_PLAYERS: "Not enough players",
+  RATE_LIMITED: "Too many games created, try again later",
   INTERNAL: "Something went wrong",
 }
 
