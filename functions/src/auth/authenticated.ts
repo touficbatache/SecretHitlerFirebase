@@ -1,11 +1,15 @@
 import { Request, Response } from "express"
 import { NextFunction } from "express-serve-static-core"
 import * as admin from "firebase-admin"
-import { DecodedIdToken, UserRecord } from "firebase-admin/lib/auth"
+import { DecodedIdToken } from "firebase-admin/lib/auth"
 
 import { DEV_UID_HEADER, isDevMode } from "../dev-mode"
 import { sendError } from "../errors"
 
+/**
+ * Sets `res.locals.uid` from the verified ID token, without a call to Firebase Auth per request.
+ * The routes that need the player's name load it with displayNameHandler.
+ */
 export async function isAuthenticatedHandler(
   req: Request,
   res: Response,
@@ -40,13 +44,7 @@ export async function isAuthenticatedHandler(
 
   try {
     const decodedToken: DecodedIdToken = await admin.auth().verifyIdToken(token)
-    const userRecord: UserRecord = await admin.auth().getUser(decodedToken.uid)
-    res.locals = {
-      ...res.locals,
-      uid: userRecord.uid,
-      name: userRecord.displayName,
-      phoneNumber: userRecord.phoneNumber,
-    }
+    res.locals = { ...res.locals, uid: decodedToken.uid }
     next()
     return
   } catch (err: any) {

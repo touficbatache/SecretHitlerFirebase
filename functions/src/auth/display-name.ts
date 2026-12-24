@@ -1,0 +1,71 @@
+import { Request, Response } from "express"
+import { NextFunction } from "express-serve-static-core"
+import * as admin from "firebase-admin"
+import { UserRecord } from "firebase-admin/lib/auth"
+
+import { isDevMode } from "../dev-mode"
+import { sendError, sendInternalError } from "../errors"
+
+/**
+ * Longer names are cut. The app's nickname forms stop at 10 characters, but a name set another
+ * way (an older app, another sign-in method) must keep working, so this is only a safety limit.
+ */
+export const DISPLAY_NAME_MAX_LENGTH: number = 32
+
+/**
+ * A player's name as it's stored in a game: without control characters or surrounding spaces,
+ * and cut at DISPLAY_NAME_MAX_LENGTH. Returns undefined if nothing visible is left.
+ */
+export function cleanDisplayName(name: unknown): string | undefined {
+  if (typeof name !== "string") return undefined
+
+  // Cut by character, not by UTF-16 unit, so an emoji is never cut in half
+  const cleaned: string = Array.from(name.replace(/\p{Cc}/gu, "").trim())
+    .slice(0, DISPLAY_NAME_MAX_LENGTH)
+    .join("")
+    .trim()
+
+  // Only spaces and invisible characters (zero-width space, text direction marks...)
+  if (!/[^\p{Z}\p{Cf}]/u.test(cleaned)) return undefined
+
+  return cleaned
+}
+
+/** What a player without a usable name is told when they create or join a game. */
+export const NAME_REQUIRED_MESSAGE: string = "Choose a nickname first"
+
+/**
+ * Loads the player's name into `res.locals.name`, for the routes that store it in a game:
+ * newGame and joinGame. It stays undefined if the player has no usable name, and those routes
+ * then answer INVALID_REQUEST.
+ *
+ * The name is read from the player's account, not from the ID token: the token keeps the name it
+ * was issued with for up to an hour, so it can be missing or out of date after a rename. Reading
+ * it here keeps that call to Firebase Auth out of every other request. This runs before
+ * gameDataHandler, so the game isn't locked while Firebase Auth answers.
+ */
+export async function displayNameHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    // In dev mode the name is already there: the X-Dev-Uid header, or none for a simulated request
+    let name: unknown = res.locals.name
+    if (!isDevMode()) {
+      const userRecord: UserRecord = await admin.auth().getUser(res.locals.uid)
+      name = userRecord.displayName
+    }
+    res.locals = { ...res.locals, name: cleanDisplayName(name) }
+    next()
+    return
+  } catch (err: any) {
+    if (err?.code === "auth/user-not-found") {
+      // The account was deleted after its token was issued
+      sendError(res, "UNAUTHENTICATED")
+      return
+    }
+    sendInternalError(res, err)
+    return
+  }
+}

@@ -101,6 +101,27 @@ test("players can't read or write action receipts", async () => {
   )
 })
 
+test("players can't read or write how many games anyone created", async () => {
+  assert.equal(await request("PUT", "gameCreations/alice", "admin", { first: 1 }), 200)
+  assert.equal(await request("GET", "gameCreations/alice", "alice"), 401, "their own count")
+  assert.equal(await request("GET", "gameCreations", "alice"), 401)
+  assert.equal(await request("PUT", "gameCreations/alice", "alice", {}), 401, "resetting it")
+  assert.equal(await request("DELETE", "gameCreations/alice/first", "alice"), 401)
+  assert.equal(await request("PUT", "gameCreations/bob/first", "alice", 1), 401, "someone else's")
+})
+
+test("the games have an index on visibility, for the public games list", async () => {
+  const query: string = `orderBy="visibility"&equalTo="public"`
+  // The database refuses a query that has no index, even from an admin
+  const res: Response = await fetch(
+    `${DATABASE_URL}/ongoingGames.json?${RULES_NAMESPACE}&${query}`,
+    { headers: { Authorization: "Bearer owner" } },
+  )
+  const body: string = await res.text()
+  assert.equal(res.status, 200, body)
+  assert.deepEqual(JSON.parse(body), {}, "no public game here")
+})
+
 const SETTINGS: string = "users/alice/settings"
 
 test("a player reads and writes only their own settings", async () => {

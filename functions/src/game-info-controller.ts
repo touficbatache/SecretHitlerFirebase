@@ -60,11 +60,17 @@ export async function getGamesForUser(req: Request, res: Response): Promise<void
 
 export async function getActivePublicGames(req: Request, res: Response): Promise<void> {
   try {
+    // Only the public games are downloaded, thanks to the index on visibility in
+    // database.rules.json. once() and not get(): where the index is missing (functions deployed
+    // without the rules, or the emulator), get() fails, while once() logs a warning and
+    // downloads every game as before.
     const gamesSnapshot: DataSnapshot = await admin
       .database()
       .ref()
       .child(constants.DATABASE_NODE_ONGOING_GAMES)
-      .get()
+      .orderByChild(constants.DATABASE_NODE_VISIBILITY)
+      .equalTo(GameVisibility.PUBLIC)
+      .once("value")
 
     const activePublicGames: GameInfo[] = []
 
