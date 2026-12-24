@@ -122,9 +122,6 @@ jobs:
       - run: npm ci
         working-directory: functions
 
-      # The functions and the database security rules, together, so the rules never lag behind.
-      # --force answers the questions a non-interactive deploy can't: keeping an instance warm
-      # (minInstances), and deleting a function the source no longer has, like the API's old
-      # us-central1 copy once it's removed from src/index.ts. Only this repo's functions count.
+      # The functions and the database security rules, together, so the rules never lag behind
       - name: Deploy
-        run: firebase deploy --only functions,database --project "$FIREBASE_PROJECT" --non-interactive --force
+        run: firebase deploy --only functions,database --project "$FIREBASE_PROJECT" --non-interactive
