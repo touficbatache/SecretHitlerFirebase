@@ -19,7 +19,7 @@ import { claimGameCode, recordGameCreation } from "./game-creation"
 import { commitGame, deleteGame, withChanges } from "./game-store"
 import { GameLockContext } from "./handlers/game-lock"
 import { ChamberStatus, GameVisibility } from "./objects"
-import { handleCreated, handleSuccess } from "./utils"
+import { handleCreated, handleSuccess, secureRandom } from "./utils"
 
 import Reference = database.Reference
 
@@ -233,7 +233,7 @@ export async function startGame(req: Request, res: Response): Promise<void> {
     // Deals the roles and the policies, and picks the first President
     const state: GameState = setupGame(
       lobbyPlayers.map((player: any) => player[constants.DATABASE_NODE_ID]),
-      Math.random,
+      secureRandom,
     )
     const stored: Record<string, any> = toDatabase(state)
     const pictures: string[] = _pictures(state.players)
@@ -280,11 +280,11 @@ function _gameType(playerCount: number): string {
 function _pictures(players: Player[]): string[] {
   const fascists: string[] = shuffle(
     ["fascist_frog", "fascist_lizard", "fascist_snake"],
-    Math.random,
+    secureRandom,
   )
   const liberals: string[] = shuffle(
     ["liberal_1", "liberal_2", "liberal_3", "liberal_4", "liberal_5", "liberal_6"],
-    Math.random,
+    secureRandom,
   )
   return players.map((player: Player) =>
     player.role === "hitler"
@@ -414,7 +414,7 @@ export async function runDueTransitions(
   const pending: any = gameData[constants.DATABASE_NODE_PENDING_TRANSITION]
 
   const before: GameState = toEngineState(gameData)
-  const result: ApplyResult = apply(before, { type: "continue" }, Math.random)
+  const result: ApplyResult = apply(before, { type: "continue" }, secureRandom)
   if (result.error !== undefined) {
     // An unknown or impossible transition: drop it rather than retry it on every request
     console.error(`Transition ${pending.kind} of game ${gameCode} failed:`, result.error.message)
@@ -559,7 +559,7 @@ async function _act(
       return
     }
 
-    const result: ApplyResult = apply(before, action, Math.random)
+    const result: ApplyResult = apply(before, action, secureRandom)
     if (result.error !== undefined) {
       sendRuleError(res, result.error)
       return
