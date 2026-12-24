@@ -190,7 +190,9 @@ test("settings can't carry a priority", async () => {
   const flag: { ".value": boolean; ".priority": string } = { ".value": true, ".priority": PRIORITY }
   assert.equal(await request("PUT", settings, "erin", { streamerMode: false }), 200)
 
-  assert.equal(await request("PUT", `${settings}/streamerMode`, "erin", flag), 401, "on a switch")
+  for (const name of ["streamerMode", "skipLongIntro", "hidePicsGameInfo"]) {
+    assert.equal(await request("PUT", `${settings}/${name}`, "erin", flag), 401, `on ${name}`)
+  }
   assert.equal(await request("PATCH", settings, "erin", { skipLongIntro: flag }), 401)
   assert.equal(
     await request("PUT", `${settings}/streamerMode`, "erin", { ".value": true, ".priority": 1 }),
