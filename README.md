@@ -94,15 +94,17 @@ Actions runs the lint and all the tests on every pull request and on `master`
 
 ## Deploy to production
 
-Every merge to `master` deploys itself: once the tests pass, GitHub Actions deploys the functions
-and the database security rules to the Firebase project (`.github/workflows/ci.yml`). The app
-([SecretHitlerSvelte](https://github.com/touficbatache/SecretHitlerSvelte)) deploys the same way
-from its own repository.
+Every merge to `master` deploys itself: once the tests pass, GitHub Actions deploys the functions,
+then the database security rules, to the Firebase project (`.github/workflows/ci.yml`). The rules
+come second so that new rules never run with old functions, and stay as they were if the functions
+fail to deploy. The app ([SecretHitlerSvelte](https://github.com/touficbatache/SecretHitlerSvelte))
+deploys the same way from its own repository.
 
 To deploy by hand instead, from `functions/`:
 
 ```shell
-firebase deploy --only functions,database --project [PROJECTNAME]
+firebase deploy --only functions --project [PROJECTNAME]
+firebase deploy --only database --project [PROJECTNAME]
 ```
 
 ### Continuous deployment: one-time setup
