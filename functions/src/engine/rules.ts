@@ -23,12 +23,6 @@ export const ELECTION_TRACKER_LIMIT: number = 3
 /** The draw pile is reshuffled with the discards when fewer policies than this remain. */
 export const MIN_DRAW_PILE: number = 3
 
-/**
- * With this many living players or fewer, only the last elected Chancellor is term-limited:
- * the last elected President may be nominated.
- */
-export const SMALL_GAME_ALIVE_PLAYERS: number = 5
-
 /** Liberals and fascists, besides Hitler, by player count. */
 export const ROLE_COUNTS: Record<number, { liberals: number; fascists: number }> = {
   5: { liberals: 3, fascists: 1 },

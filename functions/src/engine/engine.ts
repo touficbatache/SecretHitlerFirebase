@@ -11,7 +11,6 @@ import {
   MIN_PLAYERS,
   powersFor,
   ROLE_COUNTS,
-  SMALL_GAME_ALIVE_PLAYERS,
   VETO_FASCIST_POLICIES,
 } from "./rules"
 import {
@@ -154,19 +153,15 @@ export function legalActions(state: GameState): Action[] {
 }
 
 /**
- * Official rules: the Chancellor must be another living player, and the last elected President
- * and Chancellor are term-limited. With 5 or fewer players alive, only the last elected
- * Chancellor is.
+ * The Chancellor must be another living player, and the last elected Chancellor is
+ * term-limited. House rule: the last elected President may always be nominated (the official
+ * rules term-limit them too while more than 5 players are alive).
  */
 export function isEligibleForChancellor(state: GameState, candidateId: string): boolean {
   const candidate: Player | undefined = findPlayer(state, candidateId)
   if (candidate === undefined || !candidate.isAlive) return false
   if (candidateId === state.session?.presidentId) return false
   if (candidateId === state.termLimits.chancellorId) return false
-  const aliveCount: number = state.players.filter((p: Player) => p.isAlive).length
-  if (aliveCount > SMALL_GAME_ALIVE_PLAYERS && candidateId === state.termLimits.presidentId) {
-    return false
-  }
   return true
 }
 

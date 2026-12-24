@@ -94,24 +94,28 @@ describe("nomination", () => {
     assert.equal(nominate("nobody"), "ineligible")
   })
 
-  test("the last elected President and Chancellor are term-limited", () => {
+  test("only the last elected Chancellor is term-limited, whatever the player count", () => {
     const state: GameState = game({
       president: "p1",
       termLimits: { presidentId: "p2", chancellorId: "p3" },
     })
-    assert.equal(rejected(state, { type: "nominate", by: "p1", chancellorId: "p2" }), "ineligible")
     assert.equal(rejected(state, { type: "nominate", by: "p1", chancellorId: "p3" }), "ineligible")
     must(state, { type: "nominate", by: "p1", chancellorId: "p4" })
   })
 
-  test("with 5 players alive, only the last elected Chancellor is term-limited", () => {
-    const state: GameState = game({
+  test("the last elected President may be nominated Chancellor (house rule)", () => {
+    const bigGame: GameState = game({
+      president: "p1",
+      termLimits: { presidentId: "p2", chancellorId: "p3" },
+    })
+    must(bigGame, { type: "nominate", by: "p1", chancellorId: "p2" })
+
+    const smallGame: GameState = game({
       president: "p1",
       dead: ["p5", "p6"],
       termLimits: { presidentId: "p2", chancellorId: "p3" },
     })
-    assert.equal(rejected(state, { type: "nominate", by: "p1", chancellorId: "p3" }), "ineligible")
-    must(state, { type: "nominate", by: "p1", chancellorId: "p2" })
+    must(smallGame, { type: "nominate", by: "p1", chancellorId: "p2" })
   })
 })
 
