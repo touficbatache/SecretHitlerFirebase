@@ -14,7 +14,7 @@ Secret Hitler Svelte : https://github.com/touficbatache/SecretHitlerSvelte
 ```shell
 git clone https://github.com/touficbatache/SecretHitlerFirebase.git
 cd SecretHitlerFirebase
-npm install
+npm --prefix functions install
 ```
 
 This API is supposed to be deployed to a Firebase project.
