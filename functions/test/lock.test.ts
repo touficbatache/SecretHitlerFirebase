@@ -138,7 +138,11 @@ test("a caller stops waiting for a busy lock once it no longer needs it", async 
 })
 
 /** Makes the lock's next transactions fail, like a dropped database connection does. */
-function failTransactions(t: TestContext, failures: ("before" | "after" | "hang")[]): void {
+function failTransactions(
+  t: TestContext,
+  failures: ("before" | "after" | "hang")[],
+): (GameLock | null)[] {
+  const landed: (GameLock | null)[] = []
   const real: typeof lockDatabase.transaction = lockDatabase.transaction
   t.after(() => (lockDatabase.transaction = real))
   lockDatabase.transaction = async (...args: Parameters<typeof real>) => {
@@ -146,9 +150,10 @@ function failTransactions(t: TestContext, failures: ("before" | "after" | "hang"
     if (failure === undefined) return real(...args)
     if (failure === "hang") return new Promise<never>(() => undefined)
     // "after": the write reached the database, but its confirmation was lost
-    if (failure === "after") await real(...args)
+    if (failure === "after") landed.push((await real(...args)).snapshot.val())
     throw new Error("disconnect")
   }
+  return landed
 }
 
 test("a lock transaction that fails is tried again", async (t: TestContext) => {
@@ -167,15 +172,12 @@ test("a lock transaction that fails is tried again", async (t: TestContext) => {
 test("a caller whose lock was written before its transaction failed knows the lock is its own", async (t: TestContext) => {
   const code: string = "930007"
   await write(`gameLocks/${code}`, null)
-  failTransactions(t, ["after"])
+  const writes: (GameLock | null)[] = failTransactions(t, ["after"])
 
   const start: number = Date.now()
-  const pending: Promise<GameLock | undefined> = acquireGameLock(code)
-  await sleep(50)
-  const landed: GameLock | null = await lockOf(code)
+  const lock: GameLock | undefined = await acquireGameLock(code)
+  const landed: GameLock | null = writes[0]
   assert.ok(landed, "the first try wrote the lock")
-
-  const lock: GameLock | undefined = await pending
   const waited: number = Date.now() - start
   assert.ok(lock, "the lock was taken")
   // Without recognising its own token, the caller waits for its own lock to expire
@@ -185,6 +187,27 @@ test("a caller whose lock was written before its transaction failed knows the lo
   assert.equal(lock.expiresAt, (await lockOf(code)).expiresAt)
   await releaseGameLock(code, lock.token)
   assert.equal(await lockOf(code), null)
+})
+
+test("a caller that leaves after a failed try doesn't leave its lock behind", async (t: TestContext) => {
+  const code: string = "930011"
+  await write(`gameLocks/${code}`, null)
+  const writes: (GameLock | null)[] = failTransactions(t, ["after"])
+
+  const lock: GameLock | undefined = await acquireGameLock(code, async () => true)
+  assert.equal(lock, undefined, "the caller no longer needed the lock")
+  assert.ok(writes[0], "the failed try wrote the lock")
+  assert.equal(await lockOf(code), null, "and it was removed")
+})
+
+test("a caller that leaves after a failed try leaves another request's lock alone", async (t: TestContext) => {
+  const code: string = "930012"
+  await write(`gameLocks/${code}`, { token: "other", expiresAt: Date.now() + 5_000 })
+  failTransactions(t, ["before"])
+
+  assert.equal(await acquireGameLock(code, async () => true), undefined)
+  assert.ok((await lockOf(code))?.token === "other", "still held by the other request")
+  await write(`gameLocks/${code}`, null)
 })
 
 test("a release that fails is tried once more", async (t: TestContext) => {

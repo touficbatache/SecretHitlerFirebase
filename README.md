@@ -340,7 +340,7 @@ content-type: application/json
 | `NOT_YOUR_TURN` | 403 | Another player has to act now |
 | `WRONG_PHASE` | 409 | The game has moved on, or hasn't started: the move was meant for another phase |
 | `PAUSED` | 409 | A result is showing: moves resume when the pause is over |
-| `GAME_BUSY` | 409 | Another request on this game took more than 15 seconds, or this one ran out of time before saving. Nothing changed: retrying is safe |
+| `GAME_BUSY` | 409 | Another request on this game took more than 15 seconds, or this one ran out of time before saving. The request did nothing: retrying is safe |
 | `ALREADY_IN_GAME` | 409 | The player already joined this game |
 | `GAME_FULL` | 409 | The game has 10 players |
 | `GAME_STARTED` | 409 | The game has already started |

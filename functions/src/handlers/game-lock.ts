@@ -31,7 +31,7 @@ const LOCK_RETRY_MS: number = 100
  */
 export const LOCK_WRITE_MARGIN_MS: number = 1_000
 
-/** How long the second and last try at releasing a lock may take: the response waits for it. */
+/** How long a try at releasing a lock may take after a failure: the response waits for it. */
 export const RELEASE_RETRY_MAX_MS: number = 3_000
 
 export interface GameLock {
@@ -74,8 +74,8 @@ function _isHeld(current: any, now: number): current is GameLock {
  * Waits until this request holds the game's lock. Returns the lock, or undefined if it stayed
  * busy for LOCK_MAX_WAIT_MS.
  *
- * `stopWaiting` is called before each new try, once the lock has been found busy. If it resolves
- * to true, the request no longer needs the lock: the wait ends and this returns undefined.
+ * `stopWaiting` is called before each new try, once one has found the lock busy or failed. If it
+ * resolves to true, the request no longer needs the lock: the wait ends and this returns undefined.
  */
 export async function acquireGameLock(
   gameCode: string,
@@ -84,7 +84,7 @@ export async function acquireGameLock(
   const token: string = randomUUID()
   const ref: admin.database.Reference = admin.database().ref(LOCKS_NODE).child(gameCode)
   const deadline: number = Date.now() + LOCK_MAX_WAIT_MS
-  let failed: boolean = false
+  let lastError: unknown
 
   while (Date.now() < deadline) {
     try {
@@ -110,19 +110,38 @@ export async function acquireGameLock(
       // A transaction fails when the database connection drops while it's in flight, and its
       // write may or may not have reached the database. Giving up here would fail the request
       // and could leave a lock that nobody releases: the next try finds out which it was.
-      if (!failed) console.warn("A game lock transaction failed, trying again", err)
-      failed = true
+      if (lastError === undefined) {
+        console.warn("A game lock transaction failed, trying again", err)
+      }
+      lastError = err ?? new Error("Unknown error")
     }
 
     await sleep(LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS)
 
     // A check that fails counts as "keep waiting"
     if (stopWaiting !== undefined && (await stopWaiting().catch(() => false))) {
+      if (lastError !== undefined) await _removeLeftover(gameCode, token)
       return undefined
     }
   }
 
+  if (lastError !== undefined) {
+    console.error("Gave up on a game lock after transactions failed. The last error:", lastError)
+    await _removeLeftover(gameCode, token)
+  }
   return undefined
+}
+
+/**
+ * Removes the lock that a failed try may have written, when the request leaves without the lock:
+ * nothing else would release it, and the game would stay busy until it expires.
+ */
+async function _removeLeftover(gameCode: string, token: string): Promise<void> {
+  try {
+    await _releaseInTime(gameCode, token)
+  } catch (err: any) {
+    console.error("Failed to remove a game lock that may have been left behind", err)
+  }
 }
 
 /**
@@ -131,25 +150,33 @@ export async function acquireGameLock(
  * busy until it expires.
  */
 export async function releaseGameLock(gameCode: string, token: string): Promise<void> {
+  let lostLock: boolean
   try {
-    await _release(gameCode, token)
+    lostLock = await _release(gameCode, token)
   } catch (err: any) {
     console.warn("Releasing a game lock failed, trying once more", err)
-    let timer: NodeJS.Timeout | undefined
-    const timeout: Promise<never> = new Promise<never>(
-      (_: unknown, reject: (err: Error) => void) => {
-        timer = setTimeout(
-          () => reject(new Error("Releasing a game lock took too long")),
-          RELEASE_RETRY_MAX_MS,
-        )
-      },
-    )
     // Releasing twice is harmless: the lock is only removed if this token still holds it
-    await Promise.race([_release(gameCode, token), timeout]).finally(() => clearTimeout(timer))
+    lostLock = await _releaseInTime(gameCode, token)
+  }
+  if (lostLock) {
+    console.warn("A request held its game lock past its expiry, and another request took it")
   }
 }
 
-async function _release(gameCode: string, token: string): Promise<void> {
+/** Releases the lock like _release, but gives up after RELEASE_RETRY_MAX_MS. */
+async function _releaseInTime(gameCode: string, token: string): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  const timeout: Promise<never> = new Promise<never>((_: unknown, reject: (err: Error) => void) => {
+    timer = setTimeout(
+      () => reject(new Error("Releasing a game lock took too long")),
+      RELEASE_RETRY_MAX_MS,
+    )
+  })
+  return Promise.race([_release(gameCode, token), timeout]).finally(() => clearTimeout(timer))
+}
+
+/** Removes the lock if this token holds it. Returns whether another request's lock is there. */
+async function _release(gameCode: string, token: string): Promise<boolean> {
   let lostLock: boolean = false
   await lockDatabase.transaction(
     admin.database().ref(LOCKS_NODE).child(gameCode),
@@ -162,9 +189,7 @@ async function _release(gameCode: string, token: string): Promise<void> {
       return lostLock ? current : null // someone else's lock (ours expired): leave it as is
     },
   )
-  if (lostLock) {
-    console.warn("A request held its game lock past its expiry, and another request took it")
-  }
+  return lostLock
 }
 
 /** Thrown by assertLockHeld. The request ends with GAME_BUSY (see sendInternalError). */

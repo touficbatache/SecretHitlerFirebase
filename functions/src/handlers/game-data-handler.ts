@@ -6,7 +6,13 @@ import * as constants from "../constants"
 import { sendError, sendInternalError } from "../errors"
 import { ChamberStatus } from "../objects"
 
-import { acquireGameLock, GameLock, GameLockContext, releaseGameLock } from "./game-lock"
+import {
+  acquireGameLock,
+  assertLockHeld,
+  GameLock,
+  GameLockContext,
+  releaseGameLock,
+} from "./game-lock"
 
 const GAME_CODE: RegExp = /^\d{6}$/
 
@@ -66,6 +72,7 @@ export async function gameDataHandler(
     if (data[constants.DATABASE_NODE_STATUS] === ChamberStatus[ChamberStatus.deleted]) {
       // A lobby whose owner closed it, left behind by a request that ended between the two
       // writes of unJoinGame. It has no players left to close it again: finish removing it.
+      assertLockHeld(lock)
       await admin.database().ref().child(constants.DATABASE_NODE_ONGOING_GAMES).child(code).remove()
       sendError(res, "GAME_NOT_FOUND")
       return
