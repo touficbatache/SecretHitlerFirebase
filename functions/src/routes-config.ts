@@ -2,6 +2,7 @@ import { Application, RequestHandler } from "express"
 
 import { appCheckVerification } from "./appcheck/app-check-verification"
 import { isAuthenticatedHandler } from "./auth/authenticated"
+import { displayNameHandler } from "./auth/display-name"
 import { getActivePublicGames, getGamesForUser } from "./game-info-controller"
 import {
   act,
@@ -29,8 +30,18 @@ const onGame: RequestHandler[] = [
   pendingTransitionHandler,
 ]
 
+/**
+ * The same handlers, with the player's name loaded right after the login check, for the routes
+ * that store it. That's before the game is locked: the lock is never held while Firebase Auth
+ * answers.
+ */
+function withDisplayName(handlers: RequestHandler[]): RequestHandler[] {
+  const login: number = handlers.indexOf(isAuthenticatedHandler)
+  return [...handlers.slice(0, login + 1), displayNameHandler, ...handlers.slice(login + 1)]
+}
+
 export function routesConfig(app: Application): void {
-  app.post("/newGame", [appCheckVerification, isAuthenticatedHandler, newGame])
+  app.post("/newGame", withDisplayName([appCheckVerification, isAuthenticatedHandler, newGame]))
 
   app.post("/setGameVisibility", [
     ...onGame,
@@ -39,7 +50,7 @@ export function routesConfig(app: Application): void {
     setGameVisibility,
   ])
 
-  app.post("/joinGame", [...onGame, joinGame])
+  app.post("/joinGame", [...withDisplayName(onGame), joinGame])
 
   app.post("/unJoinGame", [...onGame, verifyInGameHandler, unJoinGame])
 
