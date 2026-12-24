@@ -7,7 +7,7 @@
  */
 import * as assert from "node:assert/strict"
 
-export const API_URL: string = "http://127.0.0.1:5001/demo-shtest/us-central1/api"
+export const API_URL: string = "http://127.0.0.1:5001/demo-shtest/europe-west1/api"
 const DATABASE_URL: string = "http://127.0.0.1:9000"
 /** Where the functions keep their data in the emulator. */
 const FUNCTIONS_NAMESPACE: string = "ns=demo-shtest"

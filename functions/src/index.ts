@@ -40,5 +40,13 @@ routesConfig(app)
  * Every request finishes all of its work before it responds: Cloud Functions only guarantees
  * CPU while a request is open. Requests never wait out the pauses between game phases (see
  * pending-transition.ts), so they all respond quickly.
+ *
+ * Runs in europe-west1, next to the Realtime Database (also europe-west1) and the players: each
+ * move makes several database round trips in a row, which crossed the Atlantic from us-central1.
+ * us-central1 stays until the app has switched to the europe-west1 URL, then goes.
+ * One instance stays warm, so the first move after a quiet moment doesn't wait for a cold start.
  */
-export const api: functions.https.HttpsFunction = functions.https.onRequest(app)
+export const api: functions.https.HttpsFunction = functions.https.onRequest(
+  { region: ["europe-west1", "us-central1"], minInstances: 1 },
+  app,
+)

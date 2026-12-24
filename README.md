@@ -162,7 +162,9 @@ Environments, production, Required reviewers).
 
 ## API description
 
-http://127.0.0.1:5001/[project-id]/us-central1/api/[route]/
+The API runs in `europe-west1`, next to the database: `https://europe-west1-[project-id].cloudfunctions.net/api/[route]/`. Locally, in the emulator:
+
+http://127.0.0.1:5001/[project-id]/europe-west1/api/[route]/
 
 ### ==== Create a new game ====
 
