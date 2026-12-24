@@ -4,15 +4,10 @@ import * as admin from "firebase-admin"
 
 import * as constants from "../constants"
 import { sendError, sendInternalError } from "../errors"
+import { deleteGame } from "../game-store"
 import { ChamberStatus } from "../objects"
 
-import {
-  acquireGameLock,
-  assertLockHeld,
-  GameLock,
-  GameLockContext,
-  releaseGameLock,
-} from "./game-lock"
+import { acquireGameLock, GameLock, GameLockContext, releaseGameLock } from "./game-lock"
 
 const GAME_CODE: RegExp = /^\d{6}$/
 
@@ -72,8 +67,7 @@ export async function gameDataHandler(
     if (data[constants.DATABASE_NODE_STATUS] === ChamberStatus[ChamberStatus.deleted]) {
       // A lobby whose owner closed it, left behind by a request that ended between the two
       // writes of unJoinGame. It has no players left to close it again: finish removing it.
-      assertLockHeld(lock)
-      await admin.database().ref().child(constants.DATABASE_NODE_ONGOING_GAMES).child(code).remove()
+      await deleteGame(lock, code)
       sendError(res, "GAME_NOT_FOUND")
       return
     }
@@ -168,68 +162,4 @@ export function decodeGameData(data: any) {
 
 function _stringToStringList(str: string) {
   return str.split(",")
-}
-
-function _stringListToString(strList: string[]) {
-  return strList.join(",")
-}
-
-export class GameDataUpdates {
-  private readonly _updates: any = {}
-
-  constructor(update?: any) {
-    if (update !== undefined) this.push(update)
-  }
-
-  get updates() {
-    return this._updates
-  }
-
-  public push(update: any) {
-    Object.assign(this._updates, this.safeData(update))
-  }
-
-  private safeData(updateData: any, parentKey?: string): any {
-    const safeUpdateData: any = {}
-
-    for (const key in updateData) {
-      if (Object.prototype.hasOwnProperty.call(updateData, key)) {
-        const value: any = updateData[key]
-        const newKey: string = parentKey ? `${parentKey}/${key}` : key
-
-        if (
-          typeof value === "object" &&
-          value !== null &&
-          !Object.prototype.hasOwnProperty.call(value, ".sv") &&
-          !/^.*\.override$/.test(key) &&
-          !Array.isArray(value)
-        ) {
-          const nestedData: any = this.safeData(value, newKey)
-          Object.assign(safeUpdateData, nestedData)
-        } else {
-          let formattedValue: any = value
-
-          if (
-            Array.isArray(value) &&
-            value.length > 0 &&
-            value.every((val: any) => typeof val === "string")
-          ) {
-            formattedValue = _stringListToString(value)
-          }
-
-          if (/^.*\.override$/.test(key)) {
-            const strippedKey: string = newKey.split(".override")[0]
-            safeUpdateData[strippedKey] = Object.assign(
-              this._updates[strippedKey] ?? {},
-              formattedValue,
-            )
-          } else {
-            safeUpdateData[newKey] = formattedValue
-          }
-        }
-      }
-    }
-
-    return safeUpdateData
-  }
 }

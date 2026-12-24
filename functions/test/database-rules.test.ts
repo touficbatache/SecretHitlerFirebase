@@ -117,6 +117,26 @@ test("players can't write the game itself", async () => {
   assert.equal(await request("PUT", `${GAME}/ownerId`, "bob", "bob"), 401)
 })
 
+test("the game's players can read who is online, and nobody else can", async () => {
+  assert.equal(await request("GET", `${GAME}/connected`, "alice"), 200)
+  assert.equal(await request("GET", `${GAME}/connected`, "mallory"), 401)
+  assert.equal(await request("GET", `${GAME}/connected`, null), 401)
+})
+
+test("a player can only read their own view of a game, and can't write it", async () => {
+  const views: string = "playerViews/111111"
+  assert.equal(await request("PUT", views, "admin", { alice: { rev: 1 }, bob: { rev: 1 } }), 200)
+  assert.equal(await request("GET", `${views}/alice`, "alice"), 200)
+  assert.equal(await request("GET", `${views}/bob`, "alice"), 401, "someone else's")
+  assert.equal(await request("GET", `${views}/bob/rev`, "alice"), 401, "a part of it")
+  assert.equal(await request("GET", `${views}/alice`, null), 401, "signed out")
+  assert.equal(await request("GET", views, "alice"), 401, "everyone's")
+  assert.equal(await request("GET", "playerViews", "alice"), 401, "every game's")
+  assert.equal(await request("PUT", `${views}/alice`, "alice", { rev: 2 }), 401)
+  assert.equal(await request("PUT", `${views}/alice/hand`, "alice", "liberal"), 401)
+  assert.equal(await request("DELETE", `${views}/alice`, "alice"), 401)
+})
+
 test("players can't touch the game locks", async () => {
   assert.equal(await request("GET", "gameLocks/111111", "alice"), 401)
   assert.equal(await request("PUT", "gameLocks/111111", "alice", { token: "x", expiresAt: 0 }), 401)

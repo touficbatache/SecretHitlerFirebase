@@ -15,6 +15,7 @@ import {
   getGame,
   newGame,
   putGame,
+  read,
   sleep,
 } from "./helpers"
 
@@ -123,6 +124,31 @@ test("a third failed government: chaos after the pause, then the next election",
   const next: any = await advanceWhenDue(code)
   assert.equal(next.policies.board.liberal, 1)
   assert.equal(next.subStatus, "election_presidentChoosingChancellor")
+})
+
+test("the policy that wins the game is on the board in the write that ends it", async () => {
+  const code: string = "910007"
+  await putGame(
+    code,
+    votingGame({
+      rev: 1,
+      electionTracker: 2,
+      currentSession: { presidentId: "randId1", chancellorId: "randId2" },
+      policies: { drawPile: "liberal,liberal,liberal,liberal", board: { liberal: 4, fascist: 5 } },
+    }),
+  )
+  for (let i: number = 0; i < 5; i++) await act(code, { type: "vote", ja: false })
+
+  const ended: any = await advanceWhenDue(code)
+  assert.equal(ended.subStatus, "gameEnded_liberal")
+  assert.deepEqual(ended.policies.board, { liberal: 5, fascist: 5 })
+  // What the players' screens read says the same, from the same write
+  for (const id of ["randId0", "randId4"]) {
+    const view: any = await read(`playerViews/${code}/${id}`)
+    assert.equal(view.rev, ended.rev)
+    assert.equal(view.subStatus, "gameEnded_liberal")
+    assert.deepEqual(view.policies.board, { liberal: 5, fascist: 5 })
+  }
 })
 
 test("after an enactment without a power, the next election starts after the pause", async () => {

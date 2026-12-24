@@ -10,8 +10,10 @@ import {
   joinGame,
   legacyRoutes,
   newGame,
+  playerViewsHandler,
   setGameVisibility,
   startGame,
+  syncView,
   unJoinGame,
 } from "./gameplay-controller"
 import { gameAccessHandler, GameRoute } from "./handlers/game-access-handler"
@@ -23,7 +25,8 @@ import { verifyInGameHandler } from "./handlers/verify-in-game-handler"
 /**
  * Every request on a game is first answered without the game's lock if it can be (see
  * gameAccessHandler). Otherwise it takes the lock and loads the game, then applies the transition
- * whose pause is over, if any (see pending-transition.ts).
+ * whose pause is over, if any (see pending-transition.ts), and makes the player views of a game
+ * from before they existed.
  */
 function onGame(route?: GameRoute): RequestHandler[] {
   return [
@@ -32,6 +35,7 @@ function onGame(route?: GameRoute): RequestHandler[] {
     gameAccessHandler(route),
     gameDataHandler,
     pendingTransitionHandler,
+    playerViewsHandler,
   ]
 }
 
@@ -70,6 +74,8 @@ export function routesConfig(app: Application): void {
 
   // Clients call this when a pause is over, to move the game on
   app.post("/advance", [...onGame("advance"), verifyInGameHandler, advance])
+
+  app.post("/syncView", [...onGame(), verifyInGameHandler, syncView])
 
   app.post("/getGamesForSelf", [appCheckVerification, isAuthenticatedHandler, getGamesForUser])
 

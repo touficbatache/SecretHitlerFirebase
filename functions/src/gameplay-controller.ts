@@ -1,4 +1,5 @@
 import { Request, Response } from "express"
+import { NextFunction } from "express-serve-static-core"
 import * as admin from "firebase-admin"
 import { database } from "firebase-admin"
 
@@ -15,8 +16,8 @@ import {
 } from "./engine-adapter"
 import { ErrorCode, sendError, sendInternalError, sendRuleError } from "./errors"
 import { claimGameCode, recordGameCreation } from "./game-creation"
-import { GameDataUpdates } from "./handlers/game-data-handler"
-import { assertLockHeld, GameLockContext } from "./handlers/game-lock"
+import { commitGame, deleteGame, withChanges } from "./game-store"
+import { GameLockContext } from "./handlers/game-lock"
 import { ChamberStatus, GameVisibility } from "./objects"
 import { handleCreated, handleSuccess } from "./utils"
 
@@ -37,7 +38,7 @@ export async function newGame(req: Request, res: Response): Promise<void> {
       return
     }
 
-    const gameCode: string | undefined = await claimGameCode({
+    const game: Record<string, unknown> = {
       [constants.DATABASE_NODE_OWNER_ID]: userId,
       [constants.DATABASE_NODE_CREATED_AT]: Date.now(),
       [constants.DATABASE_NODE_PLAYERS]: [_user(userId, userName)],
@@ -45,11 +46,14 @@ export async function newGame(req: Request, res: Response): Promise<void> {
       [constants.DATABASE_NODE_VISIBILITY]: GameVisibility.PRIVATE,
       [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.waiting],
       [constants.DATABASE_NODE_ELECTION_TRACKER]: 0,
-    })
+    }
+    const gameCode: string | undefined = await claimGameCode(game)
     if (gameCode === undefined) {
       sendError(res, "INTERNAL", "No free game code found")
       return
     }
+    // The owner's view. If this fails, the next request on the game makes it (playerViewsHandler).
+    await commitGame(undefined, gameCode, game, {})
 
     handleCreated(res, { code: gameCode })
     return
@@ -74,17 +78,9 @@ export async function setGameVisibility(req: Request, res: Response): Promise<vo
       return
     }
 
-    assertLockHeld(res.locals.gameLock)
-    await admin
-      .database()
-      .ref()
-      .child(constants.DATABASE_NODE_ONGOING_GAMES)
-      .child(gameCode)
-      .update(
-        new GameDataUpdates({
-          [constants.DATABASE_NODE_VISIBILITY]: visibility as GameVisibility,
-        }).updates,
-      )
+    await commitGame(res.locals.gameLock, gameCode, res.locals.gameData, {
+      [constants.DATABASE_NODE_VISIBILITY]: visibility,
+    })
 
     handleSuccess(res, { code: gameCode })
     return
@@ -103,11 +99,7 @@ export async function joinGame(req: Request, res: Response): Promise<void> {
     const gameData: any = res.locals.gameData
 
     const players: any[] = gameData[constants.DATABASE_NODE_PLAYERS]
-    const gameRef: Reference = admin
-      .database()
-      .ref()
-      .child(constants.DATABASE_NODE_ONGOING_GAMES)
-      .child(gameCode)
+    const gameRef: Reference = _gameRef(gameCode)
 
     // Checked first: joining again is how a player gets back into their game, even a full one
     if (players.some((player: any) => player[constants.DATABASE_NODE_ID] === userId)) {
@@ -147,7 +139,7 @@ export async function joinGame(req: Request, res: Response): Promise<void> {
     // The player and their right to read the game, in one write: a player is never left in the
     // game without being able to read it
     const playerKey: string = gameRef.child(constants.DATABASE_NODE_PLAYERS).push().key as string
-    await gameRef.update({
+    await commitGame(res.locals.gameLock, gameCode, gameData, {
       [`${constants.DATABASE_NODE_PLAYERS}/${playerKey}`]: {
         ..._user(userId, userName),
         ".priority": Date.now(),
@@ -183,46 +175,22 @@ export async function unJoinGame(req: Request, res: Response): Promise<void> {
       return
     }
 
-    assertLockHeld(res.locals.gameLock)
     if (gameData[constants.DATABASE_NODE_OWNER_ID] === userId) {
-      await admin
-        .database()
-        .ref()
-        .child(constants.DATABASE_NODE_ONGOING_GAMES)
-        .child(gameCode)
-        .update(
-          new GameDataUpdates({
-            [`${constants.DATABASE_NODE_PLAYERS}.override`]: [],
-            // Marked in the same write, so a join arriving during the pause is rejected.
-            [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.deleted],
-          }).updates,
-        )
       // Clients see the empty player list from the first write and leave, then the game goes.
       // Nothing can join in between: requests on a game run one at a time.
-      await admin
-        .database()
-        .ref()
-        .child(constants.DATABASE_NODE_ONGOING_GAMES)
-        .child(gameCode)
-        .remove()
+      await commitGame(res.locals.gameLock, gameCode, gameData, {
+        [constants.DATABASE_NODE_PLAYERS]: null,
+        // Marked in the same write, so a join arriving during the pause is rejected.
+        [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.deleted],
+      })
+      await deleteGame(res.locals.gameLock, gameCode)
     } else {
-      const playersWithoutCurrent: any[] = gameData[constants.DATABASE_NODE_PLAYERS].filter(
-        (e: any) => e.id !== userId,
-      )
-
-      await admin
-        .database()
-        .ref()
-        .child(constants.DATABASE_NODE_ONGOING_GAMES)
-        .child(gameCode)
-        .update(
-          new GameDataUpdates({
-            [constants.DATABASE_NODE_CONNECTED]: {
-              [userId]: null,
-            },
-            [`${constants.DATABASE_NODE_PLAYERS}.override`]: playersWithoutCurrent,
-          }).updates,
-        )
+      await commitGame(res.locals.gameLock, gameCode, gameData, {
+        [`${constants.DATABASE_NODE_CONNECTED}/${userId}`]: null,
+        [constants.DATABASE_NODE_PLAYERS]: gameData[constants.DATABASE_NODE_PLAYERS].filter(
+          (player: any) => player[constants.DATABASE_NODE_ID] !== userId,
+        ),
+      })
     }
 
     handleSuccess(res, { code: gameCode })
@@ -272,36 +240,29 @@ export async function startGame(req: Request, res: Response): Promise<void> {
     const now: number = Date.now()
     const settings: { skipLongIntro: boolean } = { skipLongIntro }
 
-    assertLockHeld(res.locals.gameLock)
-    await admin
-      .database()
-      .ref()
-      .child(constants.DATABASE_NODE_ONGOING_GAMES)
-      .child(gameCode)
-      .update({
-        [constants.DATABASE_NODE_PLAYERS]: lobbyPlayers.map((player: any, i: number) => ({
-          ...player,
-          [constants.DATABASE_NODE_ROLE]: state.players[i].role,
-          [constants.DATABASE_NODE_ASSET_REFERENCE]: pictures[i],
-        })),
-        [constants.DATABASE_NODE_GAME_TYPE]: _gameType(lobbyPlayers.length),
-        [constants.DATABASE_NODE_EXECUTIVE_ACTIONS]:
-          stored[constants.DATABASE_NODE_EXECUTIVE_ACTIONS],
-        [constants.DATABASE_NODE_CHAMBER_POLICIES]:
-          stored[constants.DATABASE_NODE_CHAMBER_POLICIES],
-        [constants.DATABASE_NODE_SETTINGS]: {
-          [constants.DATABASE_NODE_HIDE_PICS_GAME_INFO]: hidePicsGameInfo,
-          [constants.DATABASE_NODE_SKIP_LONG_INTRO]: skipLongIntro,
-        },
-        [constants.DATABASE_NODE_STATUS]: stored[constants.DATABASE_NODE_STATUS],
-        [constants.DATABASE_NODE_CURRENT_SESSION]: {
-          [constants.DATABASE_NODE_PRESIDENT_ID]: state.rotationPresidentId,
-        },
-        [constants.DATABASE_NODE_LAST_PRESIDENT_ID]: state.rotationPresidentId,
-        [constants.DATABASE_NODE_STARTED_AT]: now,
-        // The intro plays on every screen, then the first President chooses a Chancellor
-        [constants.DATABASE_NODE_PENDING_TRANSITION]: pendingTransition(state, settings, now),
-      })
+    await commitGame(res.locals.gameLock, gameCode, gameData, {
+      [constants.DATABASE_NODE_PLAYERS]: lobbyPlayers.map((player: any, i: number) => ({
+        ...player,
+        [constants.DATABASE_NODE_ROLE]: state.players[i].role,
+        [constants.DATABASE_NODE_ASSET_REFERENCE]: pictures[i],
+      })),
+      [constants.DATABASE_NODE_GAME_TYPE]: _gameType(lobbyPlayers.length),
+      [constants.DATABASE_NODE_EXECUTIVE_ACTIONS]:
+        stored[constants.DATABASE_NODE_EXECUTIVE_ACTIONS],
+      [constants.DATABASE_NODE_CHAMBER_POLICIES]: stored[constants.DATABASE_NODE_CHAMBER_POLICIES],
+      [constants.DATABASE_NODE_SETTINGS]: {
+        [constants.DATABASE_NODE_HIDE_PICS_GAME_INFO]: hidePicsGameInfo,
+        [constants.DATABASE_NODE_SKIP_LONG_INTRO]: skipLongIntro,
+      },
+      [constants.DATABASE_NODE_STATUS]: stored[constants.DATABASE_NODE_STATUS],
+      [constants.DATABASE_NODE_CURRENT_SESSION]: {
+        [constants.DATABASE_NODE_PRESIDENT_ID]: state.rotationPresidentId,
+      },
+      [constants.DATABASE_NODE_LAST_PRESIDENT_ID]: state.rotationPresidentId,
+      [constants.DATABASE_NODE_STARTED_AT]: now,
+      // The intro plays on every screen, then the first President chooses a Chancellor
+      [constants.DATABASE_NODE_PENDING_TRANSITION]: pendingTransition(state, settings, now),
+    })
 
     handleSuccess(res, { code: gameCode })
     return
@@ -452,13 +413,14 @@ export async function runDueTransitions(
   if (!_hasDueTransition(gameData)) return false
   const pending: any = gameData[constants.DATABASE_NODE_PENDING_TRANSITION]
 
-  assertLockHeld(lock)
   const before: GameState = toEngineState(gameData)
   const result: ApplyResult = apply(before, { type: "continue" }, Math.random)
   if (result.error !== undefined) {
     // An unknown or impossible transition: drop it rather than retry it on every request
     console.error(`Transition ${pending.kind} of game ${gameCode} failed:`, result.error.message)
-    await _gameRef(gameCode).child(constants.DATABASE_NODE_PENDING_TRANSITION).remove()
+    await commitGame(lock, gameCode, gameData, {
+      [constants.DATABASE_NODE_PENDING_TRANSITION]: null,
+    })
     return true
   }
   await _save(lock, gameCode, gameData, before, result.state as GameState)
@@ -668,17 +630,45 @@ async function _save(
     after,
     gameData[constants.DATABASE_NODE_SETTINGS],
   )
-  const game: string = `${constants.DATABASE_NODE_ONGOING_GAMES}/${gameCode}`
-  const updates: Record<string, unknown> = {
-    ...Object.fromEntries(
-      Object.entries(changes).map(([path, value]: [string, unknown]) => [`${game}/${path}`, value]),
-    ),
-    ...extra,
+  await commitGame(lock, gameCode, gameData, changes, extra)
+}
+
+/**
+ * Runs after a game is loaded, holding its lock: makes the player views of a game that has none
+ * yet, because it was last saved before they existed.
+ */
+export async function playerViewsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (res.locals.gameData[constants.DATABASE_NODE_REV] === undefined) {
+      await _rewriteViews(res)
+    }
+    next()
+  } catch (err) {
+    sendInternalError(res, err)
   }
-  if (Object.keys(updates).length > 0) {
-    assertLockHeld(lock)
-    await admin.database().ref().update(updates)
+}
+
+/** POST /syncView { code }: makes the player views again, for an app that finds its own missing. */
+export async function syncView(req: Request, res: Response): Promise<void> {
+  try {
+    await _rewriteViews(res)
+    handleSuccess(res, { code: res.locals.gameCode })
+  } catch (err) {
+    sendInternalError(res, err)
   }
+}
+
+async function _rewriteViews(res: Response): Promise<void> {
+  const { gameLock, gameCode, gameData } = res.locals
+  await commitGame(gameLock, gameCode, gameData, {})
+  // As it is now in the database, for the next write of this request
+  res.locals.gameData = withChanges(gameData, {
+    [constants.DATABASE_NODE_REV]: (gameData[constants.DATABASE_NODE_REV] ?? 0) + 1,
+  })
 }
 
 function _gameRef(gameCode: string): Reference {

@@ -22,11 +22,15 @@ describe("roles", () => {
     assert.deepEqual(viewFor(seven, "p4").you, { id: "p4", role: "liberal", team: "liberal" })
   })
 
-  test("a fascist knows the other fascists and Hitler", () => {
+  test("a fascist knows the other fascists and Hitler, so the liberals too", () => {
     assert.deepEqual(knownRoles(viewFor(seven, "p1")), {
       p0: "hitler",
       p1: "fascist",
       p2: "fascist",
+      p3: "liberal",
+      p4: "liberal",
+      p5: "liberal",
+      p6: "liberal",
     })
   })
 
@@ -38,6 +42,9 @@ describe("roles", () => {
     assert.deepEqual(knownRoles(viewFor(game({ players: 5 }), "p0")), {
       p0: "hitler",
       p1: "fascist",
+      p2: "liberal",
+      p3: "liberal",
+      p4: "liberal",
     })
   })
 
@@ -68,11 +75,20 @@ describe("roles", () => {
     const president: PlayerInfo | undefined = viewFor(investigated, "p3").players.find(
       (p: PlayerInfo) => p.id === "p0",
     )
-    assert.deepEqual(president, { id: "p0", isAlive: true, team: "fascist" })
+    assert.deepEqual(president, {
+      id: "p0",
+      isAlive: true,
+      wasInvestigated: true,
+      team: "fascist",
+    })
     const other: PlayerInfo | undefined = viewFor(investigated, "p4").players.find(
       (p: PlayerInfo) => p.id === "p0",
     )
-    assert.deepEqual(other, { id: "p0", isAlive: true }, "only the President learns it")
+    assert.deepEqual(
+      other,
+      { id: "p0", isAlive: true, wasInvestigated: true },
+      "only the President learns it",
+    )
   })
 })
 
@@ -101,6 +117,27 @@ describe("cards", () => {
     assert.deepEqual(viewFor(passed, "p4").hand, ["liberal", "fascist"])
     assert.equal(viewFor(passed, "p1").hand, undefined)
     assert.equal(JSON.stringify(viewFor(passed, "p0")).includes("chancellorPolicies"), false)
+  })
+
+  test("a President asked for a veto sees the two policies again, and nobody else does", () => {
+    const asked: GameState = play(
+      elect(
+        game({
+          president: "p1",
+          board: { liberal: 0, fascist: 5 },
+          drawPile: ["liberal", "fascist", "fascist", "liberal"],
+        }),
+        "p4",
+      ),
+      { type: "continue" },
+      { type: "discard", by: "p1", policy: "fascist" },
+      { type: "proposeVeto", by: "p4" },
+    )
+    assert.deepEqual(viewFor(asked, "p1").hand, ["liberal", "fascist"])
+    assert.deepEqual(viewFor(asked, "p4").hand, ["liberal", "fascist"])
+    for (const id of ["p0", "p2", "p3", "spectator"]) {
+      assert.equal(viewFor(asked, id).hand, undefined)
+    }
   })
 
   test("only the President sees a policy peek, and only while it's on", () => {
@@ -135,8 +172,11 @@ describe("votes", () => {
     assert.deepEqual(view.session?.voted, ["p2"])
     assert.equal(view.session?.votes, undefined)
     assert.equal(viewFor(voting, "p2").session?.votes, undefined, "not even to the voter")
+    assert.equal(viewFor(voting, "p2").ownVote, false, "who only sees their own")
+    assert.equal(view.ownVote, undefined)
 
     const done: GameState = elect(game({ president: "p1" }), "p4", true)
     assert.equal(Object.keys(viewFor(done, "p3").session?.votes ?? {}).length, 7)
+    assert.equal(viewFor(done, "p3").ownVote, undefined, "it's among the votes now")
   })
 })

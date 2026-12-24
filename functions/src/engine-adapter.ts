@@ -178,12 +178,8 @@ function toTransition(pending: any): Transition | undefined {
   }
 }
 
-/**
- * The engine's state in the database's format: only the fields the rules own. Player names,
- * pictures, settings, presence and the like aren't in it, so they are never touched.
- */
-export function toDatabase(state: GameState): Record<string, unknown> {
-  const { phase, session } = state
+/** A phase as the database stores it: `status`, `subStatus`, and how far a power has got. */
+export function phaseFields(phase: Phase): Record<string, string | undefined> {
   const status: Record<Phase["name"], string> = {
     intro: "settingUp",
     nomination: "election",
@@ -207,7 +203,26 @@ export function toDatabase(state: GameState): Record<string, unknown> {
       : Object.keys(PHASES_BY_SUB_STATUS).find(
           (key: string) => PHASES_BY_SUB_STATUS[key] === phase.name,
         )
+  return {
+    [constants.DATABASE_NODE_STATUS]: status[phase.name],
+    [constants.DATABASE_NODE_SUB_STATUS]: subStatus,
+    [constants.DATABASE_NODE_PRESIDENTIAL_POWER]:
+      phase.name !== "power"
+        ? undefined
+        : phase.done
+        ? "done"
+        : phase.used
+        ? "consumed"
+        : undefined,
+  }
+}
 
+/**
+ * The engine's state in the database's format: only the fields the rules own. Player names,
+ * pictures, settings, presence and the like aren't in it, so they are never touched.
+ */
+export function toDatabase(state: GameState): Record<string, unknown> {
+  const { phase, session } = state
   return withoutUndefined({
     [constants.DATABASE_NODE_PLAYERS]: state.players.map((player: Player) =>
       withoutUndefined({
@@ -232,16 +247,7 @@ export function toDatabase(state: GameState): Record<string, unknown> {
     [constants.DATABASE_NODE_CURRENT_SESSION]:
       session === undefined ? undefined : fromSession(session),
     [constants.DATABASE_NODE_SESSIONS]: state.history.map(fromHistoryEntry),
-    [constants.DATABASE_NODE_STATUS]: status[phase.name],
-    [constants.DATABASE_NODE_SUB_STATUS]: subStatus,
-    [constants.DATABASE_NODE_PRESIDENTIAL_POWER]:
-      phase.name !== "power"
-        ? undefined
-        : phase.done
-        ? "done"
-        : phase.used
-        ? "consumed"
-        : undefined,
+    ...phaseFields(phase),
     [constants.DATABASE_NODE_SPECIAL_ELECTION_PLAYER]: session?.specialElectionPresidentId,
   })
 }
@@ -349,7 +355,7 @@ function isTree(value: unknown): value is Record<string, unknown> {
 }
 
 /** Policy lists are stored as comma-separated strings. */
-function csv(policies: Policy[] | undefined): string | undefined {
+export function csv(policies: Policy[] | undefined): string | undefined {
   return policies === undefined || policies.length === 0 ? undefined : policies.join(",")
 }
 

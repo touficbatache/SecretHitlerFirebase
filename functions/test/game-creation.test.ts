@@ -231,6 +231,7 @@ test("a new game is stored as before, with the name from the player's account", 
     visibility: "private",
     status: "waiting",
     electionTracker: 0,
+    rev: 1,
   })
 })
 

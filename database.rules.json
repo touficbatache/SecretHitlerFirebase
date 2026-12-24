@@ -6,9 +6,17 @@
         ".read": "data.child('connected').child(auth.uid).exists()",
         ".write": false,
         "connected": {
+          ".read": "auth != null && data.child(auth.uid).exists()",
           "$userId": {
             ".write": "$userId === auth.uid && data.exists() && newData.isBoolean() && newData.getPriority() === null"
           }
+        }
+      }
+    },
+    "playerViews": {
+      "$gameCode": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid"
         }
       }
     },
