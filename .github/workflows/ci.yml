@@ -122,6 +122,11 @@ jobs:
       - run: npm ci
         working-directory: functions
 
-      # The functions and the database security rules, together, so the rules never lag behind
-      - name: Deploy
-        run: firebase deploy --only functions,database --project "$FIREBASE_PROJECT" --non-interactive
+      # The functions first, then the database security rules. In a single command the rules go
+      # live first, and stay live if the functions then fail to deploy. In this order, new rules
+      # never run with old functions, and a failed functions deploy leaves the rules untouched.
+      - name: Deploy the functions
+        run: firebase deploy --only functions --project "$FIREBASE_PROJECT" --non-interactive
+
+      - name: Deploy the database rules
+        run: firebase deploy --only database --project "$FIREBASE_PROJECT" --non-interactive
