@@ -242,10 +242,13 @@ test("only newGame and joinGame load the name, after the login check and before 
   }
   const join: unknown[] = routes["/joinGame"]
   assert.ok(join.indexOf(displayNameHandler) < join.indexOf(gameDataHandler), "before the lock")
-  // Every other route on a game starts with the same handlers as /joinGame, minus the name
+  // Every other route on a game starts with the same handlers as /joinGame, minus the name.
+  // Compared by name: gameAccessHandler makes a new handler for each route.
+  const names: (handlers: any[]) => string[] = (handlers: any[]) =>
+    handlers.map((handler: any) => handler.name)
   assert.deepEqual(
-    join.filter((handler: unknown) => handler !== displayNameHandler).slice(0, -1),
-    routes["/advance"].slice(0, join.length - 2),
+    names(join.filter((handler: unknown) => handler !== displayNameHandler).slice(0, -1)),
+    names(routes["/advance"].slice(0, join.length - 2)),
   )
 })
 

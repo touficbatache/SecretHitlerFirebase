@@ -4,8 +4,25 @@ import * as admin from "firebase-admin"
 
 import * as constants from "../constants"
 import { sendError, sendInternalError } from "../errors"
+import { ChamberStatus } from "../objects"
 
-import { acquireGameLock, GameLockContext, releaseGameLock } from "./game-lock"
+import {
+  acquireGameLock,
+  assertLockHeld,
+  GameLock,
+  GameLockContext,
+  releaseGameLock,
+} from "./game-lock"
+
+const GAME_CODE: RegExp = /^\d{6}$/
+
+/**
+ * Whether `code` has the format of a game code. To check before a code from a request is used in
+ * a database path: "123456/x" or "/" would otherwise read, lock or delete other nodes.
+ */
+export function isGameCode(code: unknown): code is string {
+  return typeof code === "string" && GAME_CODE.test(code)
+}
 
 /**
  * Loads the game for the rest of the request, after taking the game's lock.
@@ -18,6 +35,8 @@ import { acquireGameLock, GameLockContext, releaseGameLock } from "./game-lock"
  *
  * Requests never wait out the pauses between phases (see pending-transition.ts), so the
  * lock is only held for a few quick reads and writes.
+ *
+ * Runs after gameAccessHandler, which answers the requests that don't need the lock.
  */
 export async function gameDataHandler(
   req: Request,
@@ -26,17 +45,23 @@ export async function gameDataHandler(
 ): Promise<void> {
   try {
     const { code } = req.body
-    if (!(typeof code === "string") || !code) {
+    if (!isGameCode(code)) {
       sendError(res, "INVALID_REQUEST")
       return
     }
 
-    const lockToken: string | undefined = await acquireGameLock(code)
-    if (lockToken === undefined) {
-      sendError(res, "GAME_BUSY")
+    // A route may be able to answer while it waits for a busy lock (see advanceWhileGameBusy)
+    const answerWhileGameBusy: (() => Promise<boolean>) | undefined = res.locals.answerWhileGameBusy
+    let answered: boolean = false
+    const acquired: GameLock | undefined = await acquireGameLock(
+      code,
+      answerWhileGameBusy && (async () => (answered = await answerWhileGameBusy())),
+    )
+    if (acquired === undefined) {
+      if (!answered) sendError(res, "GAME_BUSY")
       return
     }
-    const lock: GameLockContext = { gameCode: code, token: lockToken }
+    const lock: GameLockContext = { gameCode: code, ...acquired }
     releaseLockBeforeResponding(res, lock)
 
     const data: any = await getGameData(code)
@@ -44,7 +69,15 @@ export async function gameDataHandler(
       sendError(res, "GAME_NOT_FOUND")
       return
     }
-    res.locals = { ...res.locals, gameCode: code, gameData: data }
+    if (data[constants.DATABASE_NODE_STATUS] === ChamberStatus[ChamberStatus.deleted]) {
+      // A lobby whose owner closed it, left behind by a request that ended between the two
+      // writes of unJoinGame. It has no players left to close it again: finish removing it.
+      assertLockHeld(lock)
+      await admin.database().ref().child(constants.DATABASE_NODE_ONGOING_GAMES).child(code).remove()
+      sendError(res, "GAME_NOT_FOUND")
+      return
+    }
+    res.locals = { ...res.locals, gameCode: code, gameData: data, gameLock: lock }
     next()
     return
   } catch (err: any) {
@@ -73,38 +106,6 @@ function releaseLockBeforeResponding(res: Response, lock: GameLockContext): void
       .finally(() => (end as any)(...args))
     return res
   }) as Response["end"]
-}
-
-export async function getInactiveGameCodes(): Promise<string[]> {
-  console.log("getInactiveGameCodes")
-  const dataSnapshot: any = await admin
-    .database()
-    .ref()
-    .child(constants.DATABASE_NODE_ONGOING_GAMES)
-    .get()
-  const inactiveGameCodes: string[] = []
-  if (dataSnapshot.exists()) {
-    console.log("dataSnapshot exists")
-    dataSnapshot.forEach((snapshot: any) => {
-      if (snapshot.val().connected !== undefined) {
-        console.log(
-          "in for each with snapshot",
-          "snapshot.val().connected",
-          snapshot.val().connected,
-          snapshot.key,
-        )
-        if (Object.values(snapshot.val().connected).every((status: boolean) => status === false)) {
-          console.log(
-            "Object.values(snapshot.val().connected)",
-            Object.values(snapshot.val().connected),
-          )
-          inactiveGameCodes.push(snapshot.key)
-          console.log("snapshot.key", snapshot.key)
-        }
-      }
-    })
-  }
-  return inactiveGameCodes
 }
 
 export async function getGameData(gameCode: string) {
