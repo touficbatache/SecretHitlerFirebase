@@ -199,3 +199,15 @@ test("a lock left by a crashed request expires after 10 seconds, and waiting req
   assert.equal(res.status, 200, res.body)
   assert.ok(res.ms > 7_500 && res.ms < 14_000, `waited ${res.ms}ms`)
 })
+test("a released lock lets a waiting request proceed promptly", async () => {
+  const code: string = "920009"
+  await putGame(code, game({ status: "waiting" }, 5))
+  assert.equal((await api("setGameVisibility", { code, visibility: "public" })).status, 200)
+  await write(`gameLocks/${code}`, { token: "held-request", expiresAt: Date.now() + 10_000 })
+  const waiting: Promise<ApiResult> = api("setGameVisibility", { code, visibility: "public" })
+  await sleep(1000)
+  await write(`gameLocks/${code}`, null)
+  const res: ApiResult = await waiting
+  assert.equal(res.status, 200, res.body)
+  assert.ok(res.ms < 4500, `waited ${res.ms}ms`)
+})

@@ -68,16 +68,20 @@ export async function acquireGameLock(gameCode: string): Promise<string | undefi
 
 /** Releases the lock if this token still holds it. */
 export async function releaseGameLock(gameCode: string, token: string): Promise<void> {
+  let lostLock: boolean = false
   await admin
     .database()
     .ref(LOCKS_NODE)
     .child(gameCode)
     .transaction((current: GameLock | null) => {
-      // `null` may just mean "not cached yet": try to delete, and the server reruns
-      // this with the real value if a lock exists.
-      if (current === null || current.token === token) {
-        return null
-      }
-      return undefined // someone else's lock (ours expired): leave it alone
+      // `current` may not be the server's value: nothing is cached yet, or it's the unconfirmed
+      // write of another request waiting in this instance. So never abort (return undefined)
+      // here, which would leave the game locked until the lock expires. Any returned value is
+      // checked by the server, which reruns this with the real value if `current` was wrong.
+      lostLock = current !== null && current.token !== token
+      return lostLock ? current : null // someone else's lock (ours expired): leave it as is
     })
+  if (lostLock) {
+    console.warn("A request held its game lock past its expiry, and another request took it")
+  }
 }
