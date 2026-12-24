@@ -69,7 +69,7 @@ function releaseLockBeforeResponding(res: Response, lock: GameLockContext): void
     }
     lock.token = undefined
     releaseGameLock(lock.gameCode, token)
-      .catch((err: any) => console.error(`Failed to release lock for game ${lock.gameCode}`, err))
+      .catch((err: any) => console.error("Failed to release a game lock", err))
       .finally(() => (end as any)(...args))
     return res
   }) as Response["end"]
