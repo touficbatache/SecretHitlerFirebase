@@ -1,6 +1,7 @@
 {
   "rules": {
     "ongoingGames": {
+      ".indexOn": ["visibility"],
       "$gameCode": {
         ".read": "data.child('connected').child(auth.uid).exists()",
         ".write": false,
