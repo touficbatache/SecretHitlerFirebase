@@ -16,6 +16,7 @@ import {
 import { ErrorCode, sendError, sendInternalError, sendRuleError } from "./errors"
 import { claimGameCode, recordGameCreation } from "./game-creation"
 import { GameDataUpdates } from "./handlers/game-data-handler"
+import { assertLockHeld, GameLockContext } from "./handlers/game-lock"
 import { ChamberStatus, GameVisibility } from "./objects"
 import { handleCreated, handleSuccess } from "./utils"
 
@@ -73,6 +74,7 @@ export async function setGameVisibility(req: Request, res: Response): Promise<vo
       return
     }
 
+    assertLockHeld(res.locals.gameLock)
     await admin
       .database()
       .ref()
@@ -181,6 +183,7 @@ export async function unJoinGame(req: Request, res: Response): Promise<void> {
       return
     }
 
+    assertLockHeld(res.locals.gameLock)
     if (gameData[constants.DATABASE_NODE_OWNER_ID] === userId) {
       await admin
         .database()
@@ -269,6 +272,7 @@ export async function startGame(req: Request, res: Response): Promise<void> {
     const now: number = Date.now()
     const settings: { skipLongIntro: boolean } = { skipLongIntro }
 
+    assertLockHeld(res.locals.gameLock)
     await admin
       .database()
       .ref()
@@ -430,14 +434,25 @@ export const legacyRoutes: Record<string, (req: Request, res: Response) => Promi
     ),
 }
 
+/** Whether the game has a pending transition whose pause is over. */
+function _hasDueTransition(gameData: any): boolean {
+  const pending: any = gameData?.[constants.DATABASE_NODE_PENDING_TRANSITION]
+  return pending != null && pending.at <= Date.now() && hasStarted(gameData)
+}
+
 /**
  * Applies the game's pending transition if its pause is over. Must run while holding the game's
- * lock. Returns whether the game changed.
+ * lock, `lock`. Returns whether the game changed.
  */
-export async function runDueTransitions(gameCode: string, gameData: any): Promise<boolean> {
-  const pending: any = gameData?.[constants.DATABASE_NODE_PENDING_TRANSITION]
-  if (pending == null || !(pending.at <= Date.now()) || !hasStarted(gameData)) return false
+export async function runDueTransitions(
+  gameCode: string,
+  gameData: any,
+  lock: GameLockContext,
+): Promise<boolean> {
+  if (!_hasDueTransition(gameData)) return false
+  const pending: any = gameData[constants.DATABASE_NODE_PENDING_TRANSITION]
 
+  assertLockHeld(lock)
   const before: GameState = toEngineState(gameData)
   const result: ApplyResult = apply(before, { type: "continue" }, Math.random)
   if (result.error !== undefined) {
@@ -446,7 +461,7 @@ export async function runDueTransitions(gameCode: string, gameData: any): Promis
     await _gameRef(gameCode).child(constants.DATABASE_NODE_PENDING_TRANSITION).remove()
     return true
   }
-  await _save(gameCode, gameData, before, result.state as GameState)
+  await _save(lock, gameCode, gameData, before, result.state as GameState)
   return true
 }
 
@@ -456,16 +471,78 @@ export async function runDueTransitions(gameCode: string, gameData: any): Promis
  * transition still pending, if any, so a client whose clock ran ahead can try again then.
  */
 export async function advance(req: Request, res: Response): Promise<void> {
-  const pending: any = res.locals.gameData[constants.DATABASE_NODE_PENDING_TRANSITION]
+  _sendAdvanced(
+    res,
+    res.locals.gameCode,
+    res.locals.gameData[constants.DATABASE_NODE_PENDING_TRANSITION],
+  )
+}
+
+function _sendAdvanced(res: Response, gameCode: string, pending: any): void {
   handleSuccess(res, {
-    code: res.locals.gameCode,
+    code: gameCode,
     ...(pending != null ? { pendingTransitionAt: pending.at } : {}),
   })
+}
+
+/**
+ * /advance without the game's lock. When a pause ends, every player's app calls /advance at the
+ * same time, and only the first call has anything to do. The others shouldn't take the lock in
+ * turn for nothing, while the next player's move waits behind them.
+ *
+ * Answers like `advance` if `gameData`, read without the lock, has no transition that is due.
+ * Returns whether it answered.
+ */
+export function advanceWithoutLock(res: Response, gameCode: string, gameData: any): boolean {
+  if (_hasDueTransition(gameData)) return false
+  _sendAdvanced(res, gameCode, gameData[constants.DATABASE_NODE_PENDING_TRANSITION])
+  return true
+}
+
+/**
+ * /advance while it waits for the game's lock: the calls that arrive together all see the
+ * transition as due, and queue for the lock. Called before each new try at the lock. Once the
+ * first call has applied the transition, answers and returns true, so the others stop waiting.
+ */
+export async function advanceWhileGameBusy(res: Response, gameCode: string): Promise<boolean> {
+  const pending: any = (
+    await _gameRef(gameCode).child(constants.DATABASE_NODE_PENDING_TRANSITION).get()
+  ).val()
+  if (pending != null && pending.at <= Date.now()) return false
+  _sendAdvanced(res, gameCode, pending)
+  return true
 }
 
 interface Receipt {
   id: string
   response: Record<string, unknown>
+}
+
+/**
+ * The response of the move that an /action request sends again, if that move already succeeded
+ * (see `act`), read without the game's lock: a retry shouldn't wait for the lock to get an answer
+ * that is already stored. Undefined for any other request.
+ *
+ * A receipt is saved in the same atomic write as its move (see _save), so finding it means the
+ * move was fully applied. Simulated requests are left to _act: only the game tells who plays.
+ */
+export async function retriedActionResponse(
+  req: Request,
+  res: Response,
+  gameCode: string,
+): Promise<Record<string, unknown> | undefined> {
+  const actionId: unknown = req.body.actionId
+  if (
+    isSimulated(res) ||
+    !(typeof actionId === "string" && ACTION_ID.test(actionId)) ||
+    parseAction(req.body.action) === undefined
+  ) {
+    return undefined
+  }
+  const receipt: Receipt | null = (
+    await admin.database().ref(_receiptPath(gameCode, res.locals.uid)).get()
+  ).val()
+  return receipt?.id === actionId ? receipt.response : undefined
 }
 
 /**
@@ -530,7 +607,7 @@ async function _act(
     const response: Record<string, unknown> = { code: gameCode, ..._shown(before, after, action) }
     const receipt: Record<string, unknown> =
       actionId === undefined ? {} : { [receiptPath]: { id: actionId, response } }
-    await _save(gameCode, gameData, before, after, receipt)
+    await _save(res.locals.gameLock, gameCode, gameData, before, after, receipt)
 
     handleSuccess(res, response)
   } catch (err) {
@@ -574,8 +651,12 @@ function _actor(res: Response, state: GameState, action: PlayerAction): string {
   }
 }
 
-/** Saves the game's changes, and any `extra` root paths, in one atomic write. */
+/**
+ * Saves the game's changes, and any `extra` root paths, in one atomic write. Writes nothing if
+ * the request's lock has expired (see assertLockHeld).
+ */
 async function _save(
+  lock: GameLockContext,
   gameCode: string,
   gameData: any,
   before: GameState,
@@ -595,6 +676,7 @@ async function _save(
     ...extra,
   }
   if (Object.keys(updates).length > 0) {
+    assertLockHeld(lock)
     await admin.database().ref().update(updates)
   }
 }

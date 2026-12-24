@@ -344,14 +344,14 @@ content-type: application/json
 | Code | Status | Meaning |
 |---|---|---|
 | `UNAUTHENTICATED` | 401 | Not logged in, or the login or App Check token is invalid |
-| `INVALID_REQUEST` | 400 | A field is missing or has the wrong type, or the player has no nickname to create or join a game with |
+| `INVALID_REQUEST` | 400 | A field is missing or has the wrong type, the game code isn't 6 digits, or the player has no nickname to create or join a game with |
 | `GAME_NOT_FOUND` | 404 | No game with this code |
 | `NOT_IN_GAME` | 403 | The player isn't in this game |
 | `NOT_OWNER` | 403 | Only the game's owner can do this |
 | `NOT_YOUR_TURN` | 403 | Another player has to act now |
 | `WRONG_PHASE` | 409 | The game has moved on, or hasn't started: the move was meant for another phase |
 | `PAUSED` | 409 | A result is showing: moves resume when the pause is over |
-| `GAME_BUSY` | 409 | Another request on this game took more than 15 seconds. Retrying is safe |
+| `GAME_BUSY` | 409 | Another request on this game took more than 15 seconds, or this one ran out of time before saving. The move was not played: retrying is safe |
 | `ALREADY_IN_GAME` | 409 | The player already joined this game |
 | `GAME_FULL` | 409 | The game has 10 players |
 | `GAME_STARTED` | 409 | The game has already started |

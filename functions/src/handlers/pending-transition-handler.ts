@@ -17,7 +17,7 @@ export async function pendingTransitionHandler(
 ): Promise<void> {
   try {
     const gameCode: string = res.locals.gameCode
-    if (await runDueTransitions(gameCode, res.locals.gameData)) {
+    if (await runDueTransitions(gameCode, res.locals.gameData, res.locals.gameLock)) {
       res.locals.gameData = await getGameData(gameCode)
     }
     next()

@@ -34,6 +34,8 @@ export function sleep(ms: number): Promise<void> {
 export interface ApiOptions {
   /** Act as this player, with every check applied. Without it, dev mode picks whose turn it is. */
   as?: string
+  /** Where the API is served, if not by the functions emulator (see same-instance.test.ts). */
+  url?: string
 }
 
 export async function api(
@@ -42,7 +44,7 @@ export async function api(
   options: ApiOptions = {},
 ): Promise<ApiResult> {
   const start: number = Date.now()
-  const res: Response = await fetch(`${API_URL}/${path}`, {
+  const res: Response = await fetch(`${options.url ?? API_URL}/${path}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
