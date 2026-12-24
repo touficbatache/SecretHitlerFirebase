@@ -20,7 +20,9 @@ if (process.env.DEV === "true" && !isDevMode()) {
  * add JSON middleware to authenticate requests
  */
 const app: Express = express()
-app.use(cors({ origin: true }))
+// A browser asks permission before each API call (an OPTIONS "preflight" request) and forgets the
+// answer after 5 seconds unless told how long to keep it. Browsers cap it: 2 hours in Chrome.
+app.use(cors({ origin: true, maxAge: 86400 }))
 app.use(express.json())
 
 /**

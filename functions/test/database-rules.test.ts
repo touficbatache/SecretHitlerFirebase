@@ -40,6 +40,21 @@ async function request(
   return res.status
 }
 
+/** What the database holds at `path`, priorities included, read as an admin. */
+async function stored(path: string): Promise<unknown> {
+  const res: Response = await fetch(
+    `${DATABASE_URL}/${path}.json?${RULES_NAMESPACE}&format=export`,
+    { headers: { Authorization: "Bearer owner" } },
+  )
+  return res.json()
+}
+
+/**
+ * A priority is a second, hidden value the database can keep next to any value or object: a
+ * number, or a string of any length. A value with a priority still counts as a boolean.
+ */
+const PRIORITY: string = "p".repeat(100_000)
+
 const GAME: string = "ongoingGames/111111"
 
 before(async () => {
@@ -82,6 +97,21 @@ test("players can only set their own presence, to true or false", async () => {
   assert.equal(await request("GET", GAME, "bob"), 200, "bob can still read the game")
 })
 
+test("presence can't carry a priority", async () => {
+  const presence: string = `${GAME}/connected/bob`
+  assert.equal(await request("PUT", presence, "bob", true), 200)
+
+  assert.equal(
+    await request("PUT", presence, "bob", { ".value": false, ".priority": PRIORITY }),
+    401,
+    "written with the value",
+  )
+  assert.equal(await request("PUT", presence, "bob", { ".value": false, ".priority": 1 }), 401)
+  assert.equal(await request("PUT", `${presence}/.priority`, "bob", PRIORITY), 401, "added after")
+  assert.equal(await request("PUT", `${GAME}/connected/.priority`, "bob", PRIORITY), 401)
+  assert.deepEqual(await stored(`${GAME}/connected`), { alice: true, bob: true })
+})
+
 test("players can't write the game itself", async () => {
   assert.equal(await request("PUT", `${GAME}/players/0/role`, "alice", "liberal"), 401)
   assert.equal(await request("PUT", `${GAME}/ownerId`, "bob", "bob"), 401)
@@ -120,4 +150,73 @@ test("settings are known switches, true or false", async () => {
   assert.equal(await request("PUT", `${SETTINGS}/admin`, "alice", true), 401)
   assert.equal(await request("PUT", "users/alice/role", "alice", "owner"), 401)
   assert.equal(await request("PUT", `${SETTINGS}/hidePicsGameInfo`, "alice", true), 200)
+})
+
+test("an account and its settings can't be a single value", async () => {
+  // What the app does, for a player with nothing saved yet: update(settings, { [name]: value })
+  assert.equal(
+    await request("PATCH", "users/carol/settings", "carol", { skipLongIntro: true }),
+    200,
+  )
+
+  assert.equal(await request("PUT", "users/carol", "carol", "x".repeat(1000)), 401, "the account")
+  assert.equal(await request("PUT", "users/carol", "carol", true), 401)
+  assert.equal(
+    await request("PUT", "users/carol/settings", "carol", "x".repeat(1000)),
+    401,
+    "the settings",
+  )
+  assert.equal(await request("PUT", "users/carol/settings", "carol", true), 401)
+  assert.equal(
+    await request("PUT", "users/dave", "dave", "x"),
+    401,
+    "an account with nothing saved",
+  )
+  assert.equal(await request("PUT", "users/dave/settings", "dave", "x"), 401)
+  assert.deepEqual(await stored("users/carol"), { settings: { skipLongIntro: true } })
+  assert.equal(await stored("users/dave"), null)
+
+  assert.equal(
+    await request("PUT", "users/carol", "carol", { settings: { streamerMode: false } }),
+    200,
+    "the whole account, as an object",
+  )
+  assert.equal(await request("DELETE", "users/carol/settings/streamerMode", "carol"), 200)
+})
+
+test("settings can't carry a priority", async () => {
+  const account: string = "users/erin"
+  const settings: string = `${account}/settings`
+  const flag: { ".value": boolean; ".priority": string } = { ".value": true, ".priority": PRIORITY }
+  assert.equal(await request("PUT", settings, "erin", { streamerMode: false }), 200)
+
+  for (const name of ["streamerMode", "skipLongIntro", "hidePicsGameInfo"]) {
+    assert.equal(await request("PUT", `${settings}/${name}`, "erin", flag), 401, `on ${name}`)
+  }
+  assert.equal(await request("PATCH", settings, "erin", { skipLongIntro: flag }), 401)
+  assert.equal(
+    await request("PUT", `${settings}/streamerMode`, "erin", { ".value": true, ".priority": 1 }),
+    401,
+  )
+  assert.equal(
+    await request("PUT", `${settings}/streamerMode/.priority`, "erin", PRIORITY),
+    401,
+    "added after",
+  )
+  assert.equal(
+    await request("PUT", settings, "erin", { ".priority": PRIORITY, streamerMode: true }),
+    401,
+    "on the settings",
+  )
+  assert.equal(await request("PUT", `${settings}/.priority`, "erin", PRIORITY), 401)
+  assert.equal(
+    await request("PUT", account, "erin", {
+      ".priority": PRIORITY,
+      settings: { streamerMode: true },
+    }),
+    401,
+    "on the account",
+  )
+  assert.equal(await request("PUT", `${account}/.priority`, "erin", PRIORITY), 401)
+  assert.deepEqual(await stored(account), { settings: { streamerMode: false } })
 })
