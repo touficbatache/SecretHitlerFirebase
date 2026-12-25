@@ -266,8 +266,11 @@ content-type: application/json
 { "code": "[GAMECODE]" }
 ```
 
-The player needs a nickname (`INVALID_REQUEST` without one). An account can create 10 games per
-hour, then gets `RATE_LIMITED`. The games created with `/playAgain` count too.
+The player needs a nickname (`INVALID_REQUEST` without one). The name of their Google account doesn't
+count as one, because it's often a real name (`functions/src/auth/display-name.ts`).
+
+An account can create 10 games per hour, then gets `RATE_LIMITED`. The games created with
+`/playAgain` count too.
 
 ### ==== Join a game ====
 
