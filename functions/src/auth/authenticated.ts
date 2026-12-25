@@ -6,6 +6,15 @@ import { DecodedIdToken } from "firebase-admin/lib/auth"
 import { DEV_UID_HEADER, isDevMode } from "../dev-mode"
 import { sendError } from "../errors"
 
+/** The ID token in the Authorization header. Undefined if the header isn't "Bearer <token>". */
+export function bearerToken(req: Request): string | undefined {
+  const { authorization } = req.headers
+  if (!authorization?.startsWith("Bearer")) return undefined
+
+  const split: string[] = authorization.split("Bearer ")
+  return split.length === 2 ? split[1] : undefined
+}
+
 /**
  * Sets `res.locals.uid` from the verified ID token, without a call to Firebase Auth per request.
  * The routes that need the player's name load it with displayNameHandler.
@@ -22,25 +31,11 @@ export async function isAuthenticatedHandler(
     return
   }
 
-  const { authorization } = req.headers
-
-  if (!authorization) {
+  const token: string | undefined = bearerToken(req)
+  if (token === undefined) {
     sendError(res, "UNAUTHENTICATED")
     return
   }
-
-  if (!authorization.startsWith("Bearer")) {
-    sendError(res, "UNAUTHENTICATED")
-    return
-  }
-
-  const split: string[] = authorization.split("Bearer ")
-  if (split.length !== 2) {
-    sendError(res, "UNAUTHENTICATED")
-    return
-  }
-
-  const token: string = split[1]
 
   try {
     const decodedToken: DecodedIdToken = await admin.auth().verifyIdToken(token)

@@ -25,6 +25,20 @@ export const DATABASE_NODE_USER_GAMES: string = "userGames"
 /** Set once the games from before `userGames` are all in it. */
 export const DATABASE_NODE_USER_GAMES_FILLED: string = "migrations/userGames"
 
+/** What each player chose on the settings page, by player id. The app writes it. */
+export const DATABASE_NODE_USERS: string = "users"
+
+/**
+ * The last merge into each account, by player id, to finish one that stopped halfway (see
+ * account-merge.ts). The database rules grant clients no access to it.
+ */
+export const DATABASE_NODE_ACCOUNT_MERGES: string = "accountMerges"
+/**
+ * When the deletion of an account was sent to Firebase Auth, by player id, until it's done (see
+ * account-merge.ts). The database rules grant clients no access to it.
+ */
+export const DATABASE_NODE_ACCOUNT_DELETIONS: string = "accountDeletions"
+
 /// Chamber
 /** Counts the writes to the game. A game without it has no player views yet. */
 export const DATABASE_NODE_REV: string = "rev"

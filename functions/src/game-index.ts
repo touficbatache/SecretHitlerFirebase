@@ -59,13 +59,19 @@ export function archivedIndexChanges(gameCode: string, game: any): Record<string
   )
 }
 
+/**
+ * Whether every game is in its players' lists. Until then, a list may lack the games from before
+ * the index, and only gamesOfPlayer, which also fills it, gives them all.
+ */
+export async function isIndexFilled(): Promise<boolean> {
+  return (await _ref(constants.DATABASE_NODE_USER_GAMES_FILLED).get()).exists()
+}
+
 /** The games this player is in, newest first. */
 export async function gamesOfPlayer(userId: string): Promise<GameInfo[]> {
   // Read before the entries, and not at the same time: once it's there, the entries are too
-  const isIndexFilled: boolean = (
-    await _ref(constants.DATABASE_NODE_USER_GAMES_FILLED).get()
-  ).exists()
-  const entries: GameEntry[] = isIndexFilled
+  const isFilled: boolean = await isIndexFilled()
+  const entries: GameEntry[] = isFilled
     ? Object.values(
         (await _ref(constants.DATABASE_NODE_USER_GAMES).child(userId).get()).val() ?? {},
       )
