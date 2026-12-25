@@ -4,14 +4,15 @@ import * as constants from "./constants"
 import { archivedIndexChanges, gameKey, indexChanges } from "./game-index"
 import { assertLockHeld, GameLockContext } from "./handlers/game-lock"
 import { ChamberStatus } from "./objects"
-import { playerViews } from "./player-views"
+import { playerViews, spectatorView } from "./player-views"
 
 /**
- * Saves changes to a game. Every write to a game goes through this file, because each one must also rewrite what every player sees (see player-views.ts), and the game's entry in
- * their Game history (see game-index.ts). It's all one atomic write: a player never sees a phase
- * without the cards that go with it.
+ * Saves changes to a game. Every write to a game goes through this file, because each one must
+ * also rewrite what every player sees, and the spectators if there may be some (see
+ * player-views.ts), and the game's entry in the players' Game history (see game-index.ts). It's
+ * all one atomic write: a player never sees a phase without the cards that go with it.
  *
- * Both are rewritten in full from the game each time, so they can't drift away from it.
+ * All of it is rewritten in full from the game each time, so it can't drift away from it.
  *
  * @param lock the request's lock on the game: nothing is written if it has expired. Undefined
  *   only for a game that nobody else knows about yet.
@@ -47,6 +48,8 @@ export async function commitGame(
         ]),
       ),
       [`${constants.DATABASE_NODE_PLAYER_VIEWS}/${gameCode}`]: views,
+      // Null unless the game can be watched, so making it private cuts the spectators off at once
+      [`${constants.DATABASE_NODE_SPECTATOR_VIEWS}/${gameCode}`]: spectatorView(changedGame),
       ...indexChanges(gameCode, game, changedGame),
       ...extra,
     })
@@ -108,6 +111,7 @@ function _removal(gameCode: string): Record<string, null> {
   return {
     [`${constants.DATABASE_NODE_ONGOING_GAMES}/${gameCode}`]: null,
     [`${constants.DATABASE_NODE_PLAYER_VIEWS}/${gameCode}`]: null,
+    [`${constants.DATABASE_NODE_SPECTATOR_VIEWS}/${gameCode}`]: null,
     [`${constants.DATABASE_NODE_ACTION_RECEIPTS}/${gameCode}`]: null,
   }
 }

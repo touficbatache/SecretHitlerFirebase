@@ -3,7 +3,7 @@
  * npm run test:engine.
  */
 import * as assert from "node:assert/strict"
-import { test } from "node:test"
+import { test, TestContext } from "node:test"
 
 import {
   Action,
@@ -28,7 +28,7 @@ import {
   toEngineState,
 } from "../../src/engine-adapter"
 import { withChanges } from "../../src/game-store"
-import { playerViews } from "../../src/player-views"
+import { playerViews, spectatorView } from "../../src/player-views"
 
 type Views = Record<string, any>
 
@@ -90,7 +90,8 @@ const flipped: (policies: Policy[] | undefined) => Policy[] | undefined = (
 
 /**
  * The same game as far as `viewerId` may know, with everything they may not know changed. Written
- * from the rules of the game, not from the code that builds the views.
+ * from the rules of the game, not from the code that builds the views. For the id of nobody in the
+ * game, it's everything a spectator may not know.
  */
 function differentSecrets(
   state: GameState,
@@ -100,7 +101,7 @@ function differentSecrets(
 ): { state: GameState; pictures: Record<string, string> } {
   const other: GameState = structuredClone(state)
   const otherPictures: Record<string, string> = { ...pictures }
-  const viewer: Player = state.players.find((p: Player) => p.id === viewerId) as Player
+  const viewer: Player | undefined = state.players.find((p: Player) => p.id === viewerId)
   const phase: string = state.phase.name
 
   const sessions: Session[] = [
@@ -112,8 +113,8 @@ function differentSecrets(
     .map((s: Session) => s.investigatedId)
   const knowsRoles: boolean =
     phase === "gameOver" ||
-    viewer.role === "fascist" ||
-    (viewer.role === "hitler" && state.players.length <= 6)
+    viewer?.role === "fascist" ||
+    (viewer?.role === "hitler" && state.players.length <= 6)
 
   if (!knowsRoles) {
     const unknown: Player[] = other.players.filter(
@@ -314,6 +315,133 @@ test("the code of the next game is in the views of the finished game's players",
     assert.equal(view.nextGameCode, "123456")
     assert.ok(!JSON.stringify(view).includes("654321"), "but not the game before this one")
   }
+})
+
+/** A public game that says more than it ever should at once, to see what gets through. */
+const publicGame: (state: GameState, pictures: Record<string, string>) => any = (
+  state: GameState,
+  pictures: Record<string, string>,
+) => ({
+  ...gameOf(state, pictures),
+  visibility: "public",
+  nextGameCode: "123456",
+  previousCode: "654321",
+})
+
+test("a spectator's view stays the same whatever the secrets are, in every phase", () => {
+  const phases: Set<string> = new Set()
+  let rolesMoved: number = 0
+  for (let players: number = 5; players <= 10; players++) {
+    for (let seed: number = 1; seed <= 6; seed++) {
+      const rng: Rng = seededRng(seed)
+      let pictures: Record<string, string> | undefined
+      for (const state of randomGame(players, seed * 100 + players)) {
+        pictures ??= dealPictures(state.players)
+        phases.add(state.phase.name)
+        const changed: ReturnType<typeof differentSecrets> = differentSecrets(
+          state,
+          pictures,
+          "nobody",
+          rng,
+        )
+        if (
+          changed.state.players.some((p: Player, i: number) => p.role !== state.players[i].role)
+        ) {
+          rolesMoved++
+        }
+        assert.deepEqual(
+          spectatorView(publicGame(changed.state, changed.pictures)),
+          spectatorView(publicGame(state, pictures)),
+          `${state.phase.name}, ${players} players, seed ${seed}`,
+        )
+      }
+    }
+  }
+  assert.equal(phases.size, 11, `phases reached: ${[...phases]}`)
+  assert.ok(rolesMoved > 1000, `roles changed ${rolesMoved} times`)
+})
+
+test("a spectator's view has nothing but the known public facts, in every phase", () => {
+  const publicKeys: string[] = [
+    ...["schema", "rev", "ownerId", "visibility", "gameType", "startedAt", "settings"],
+    ...["pendingTransition", "status", "subStatus", "presidentialPower", "players", "pictures"],
+    ...["executiveActions", "electionTracker", "lastSuccessfulPresidentId"],
+    ...["lastSuccessfulChancellorId", "policies", "currentSession", "specialElectionPlayer"],
+  ]
+  const phases: Set<string> = new Set()
+  for (const players of [5, 6, 7, 8, 9, 10]) {
+    for (const seed of [1, 2, 3, 4]) {
+      for (const state of randomGame(players, seed * 100 + players)) {
+        const phase: string = state.phase.name
+        phases.add(phase)
+        const view: any = spectatorView(publicGame(state, dealPictures(state.players)))
+        const json: string = JSON.stringify(view)
+
+        assert.doesNotMatch(json, /nextGameCode|123456|previousCode|654321/, phase)
+        for (const key of Object.keys(view)) assert.ok(publicKeys.includes(key), `${phase}: ${key}`)
+        assert.deepEqual(
+          Object.keys(view.policies).filter(
+            (key: string) => !["board", "drawPileCount", "discardPileCount"].includes(key),
+          ),
+          [],
+          phase,
+        )
+        assert.equal(view.players.length, players)
+        assert.deepEqual(view.pictures, [...view.pictures].sort(), "in an order that says nothing")
+        if (phase === "voting") assert.equal(view.currentSession.votes, undefined, "secret ballots")
+        // Two or three policies in a row: a hand, or the top of the draw pile
+        assert.doesNotMatch(json, /(liberal|fascist),(liberal|fascist)/, phase)
+
+        const known: any[] = view.players.filter(
+          (player: any) =>
+            player.role !== undefined ||
+            player.membership !== undefined ||
+            player.assetReference !== undefined,
+        )
+        assert.equal(known.length, phase === "gameOver" ? players : 0, phase)
+      }
+    }
+  }
+  assert.equal(phases.size, 11, `phases reached: ${[...phases]}`)
+})
+
+test("a spectator sees all that every player sees", () => {
+  for (const players of [5, 8]) {
+    for (const state of randomGame(players, players)) {
+      const stored: any = publicGame(state, dealPictures(state.players))
+      const views: Views = playerViews(stored)
+      const liberal: Player = state.players.find((p: Player) => p.role === "liberal") as Player
+      const { nextGameCode, ownVote, hand, peekedPolicies, ...common } = views[liberal.id]
+      if (state.phase.name !== "gameOver") {
+        for (const player of common.players) {
+          for (const key of ["role", "membership", "assetReference"]) delete player[key]
+        }
+      }
+      assert.deepEqual(spectatorView(stored), common, state.phase.name)
+      void [nextGameCode, ownVote, hand, peekedPolicies]
+    }
+  }
+})
+
+test("only public games that have started have a spectator view, and making it never throws", (t: TestContext) => {
+  const [state]: GameState[] = [...randomGame(5, 1)]
+  const stored: any = publicGame(state, dealPictures(state.players))
+  assert.notEqual(spectatorView(stored), null)
+  for (const visibility of ["private", undefined, "PUBLIC", true]) {
+    assert.equal(spectatorView({ ...stored, visibility }), null, `${visibility}`)
+  }
+  for (const status of ["waiting", "deleted", undefined]) {
+    assert.equal(spectatorView({ ...stored, status }), null, `${status}`)
+  }
+
+  const errors: any = t.mock.method(console, "error", () => undefined)
+  const damaged: object[] = [
+    { status: "election", subStatus: "unknown" },
+    { players: [null] },
+    { players: 5 },
+  ]
+  for (const damage of damaged) assert.equal(spectatorView({ ...stored, ...damage }), null)
+  assert.equal(errors.mock.callCount(), damaged.length, "but it's logged")
 })
 
 test("the changes saved to a game and the game its views are made from are the same", () => {

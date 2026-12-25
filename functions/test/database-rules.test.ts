@@ -143,6 +143,22 @@ test("a player can only read their own view of a game, and can't write it", asyn
   assert.equal(await request("DELETE", `${views}/alice`, "alice"), 401)
 })
 
+test("anyone signed in can watch a public game, and nobody can list or write them", async () => {
+  const view: string = "spectatorViews/111111"
+  assert.equal(await request("PUT", view, "admin", { rev: 1, players: [{ id: "alice" }] }), 200)
+  assert.equal(await request("GET", view, "alice"), 200)
+  assert.equal(await request("GET", view, "mallory"), 200, "someone who isn't in the game")
+  assert.equal(await request("GET", "spectatorViews/222222", "mallory"), 200, "none: just empty")
+  assert.equal(await request("GET", view, null), 401, "signed out")
+  assert.equal(await request("GET", "spectatorViews", "alice"), 401, "every game's")
+  for (const uid of ["alice", "mallory", null]) {
+    assert.equal(await request("PUT", view, uid, { rev: 2 }), 401)
+    assert.equal(await request("PUT", `${view}/players/0/role`, uid, "liberal"), 401)
+    assert.equal(await request("PUT", "spectatorViews/222222", uid, { rev: 1 }), 401)
+    assert.equal(await request("DELETE", view, uid), 401)
+  }
+})
+
 test("players can't touch the game locks", async () => {
   assert.equal(await request("GET", "gameLocks/111111", "alice"), 401)
   assert.equal(await request("PUT", "gameLocks/111111", "alice", { token: "x", expiresAt: 0 }), 401)

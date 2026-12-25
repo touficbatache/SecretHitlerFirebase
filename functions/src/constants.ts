@@ -14,6 +14,8 @@ export const DATABASE_NODE_ACTION_RECEIPTS: string = "actionReceipts"
 
 /** What each player may see of their game, by game code and player id (see player-views.ts). */
 export const DATABASE_NODE_PLAYER_VIEWS: string = "playerViews"
+/** What anyone may see of a public game that has started, by game code (see player-views.ts). */
+export const DATABASE_NODE_SPECTATOR_VIEWS: string = "spectatorViews"
 
 /** Copies of old started games, by creation time and code (see game-cleanup.ts). */
 export const DATABASE_NODE_ARCHIVED_GAMES: string = "archivedGames"

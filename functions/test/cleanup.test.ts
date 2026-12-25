@@ -45,7 +45,9 @@ after(async () => {
 /** Without the games that the other test files leave behind. */
 beforeEach(async () => {
   const nodes: string[] = ["ongoingGames", "archivedGames", "gameLocks", "userGames"]
-  for (const node of [...nodes, "playerViews", "actionReceipts"]) await write(node, null)
+  for (const node of [...nodes, "playerViews", "spectatorViews", "actionReceipts"]) {
+    await write(node, null)
+  }
   await write("migrations/userGames", true)
 })
 
@@ -109,7 +111,8 @@ test("a lobby left half closed is deleted too", async () => {
 
 test("an old started game is archived whole, and its code can be used again", async () => {
   const code: string = "990003"
-  await putIdleGame(code, 40)
+  await putIdleGame(code, 40, { ...nominating, visibility: "public" })
+  assert.notEqual(await read(`spectatorViews/${code}`), null)
   await admin
     .database()
     .ref(`ongoingGames/${code}/players/0`)
@@ -124,6 +127,7 @@ test("an old started game is archived whole, and its code can be used again", as
   assert.deepEqual(await exported(`archivedGames/${createdAt}-${code}`), original)
   assert.equal(await getGame(code), null)
   assert.equal(await read(`playerViews/${code}`), null)
+  assert.equal(await read(`spectatorViews/${code}`), null)
   assert.equal(await read(`actionReceipts/${code}`), null)
   assert.equal(await lockOf(code), null)
   for (const player of PLAYERS) {

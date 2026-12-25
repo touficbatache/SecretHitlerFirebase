@@ -19,6 +19,11 @@
         }
       }
     },
+    "spectatorViews": {
+      "$gameCode": {
+        ".read": "auth != null"
+      }
+    },
     "users": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",

@@ -164,7 +164,7 @@ Environments, production, Required reviewers).
 
 ## What players can read
 
-The database holds two things about a game:
+The database holds three things about a game:
 
 - `ongoingGames/[GAMECODE]`: the whole game, secrets included (roles, draw pile, hands). Only
   the API can read it, except `connected` (who is online), which the game's players can read.
@@ -173,12 +173,16 @@ The database holds two things about a game:
   player know them), the phase, the board, how many policies are left, who has voted, and this
   player's own `hand`, `ownVote` and `peekedPolicies`. Once the game is over, it also has
   `nextGameCode` if someone chose to play again.
+- `spectatorViews/[GAMECODE]`: what anyone may know, in the same format, for a public game that has
+  started. Every signed-in user can read it, to watch the game live. It has no hand, no ballot
+  before the votes are shown, no role before the end, and never `nextGameCode`. It goes away as
+  soon as the game is made private.
 
 Every write to a game goes through `commitGame` (`functions/src/game-store.ts`), which rewrites all
-the views, and each player's entry in `userGames` (see below), in the same atomic write. The rules
-engine decides what each player may know (`viewFor`).
+the views, the spectators' included, and each player's entry in `userGames` (see below), in the same
+atomic write. The rules engine decides what each player may know (`viewFor`).
 
-Never store a secret where a database rule lets players read.
+Never store a secret where a database rule lets players or spectators read.
 
 ### Game history
 
