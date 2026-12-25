@@ -2,7 +2,7 @@
 import * as assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { indexChanges } from "../../src/game-index"
+import { archivedIndexChanges, indexChanges } from "../../src/game-index"
 
 const lobby: Record<string, unknown> = {
   rev: 2,
@@ -43,6 +43,15 @@ test("players who leave lose their entry", () => {
     "userGames/a/1000-123456": null,
     "userGames/b/1000-123456": null,
   })
+})
+
+test("an archived game keeps its whole entry, for the players who had one", () => {
+  const entry: any = indexChanges("123456", {}, lobby)["userGames/a/1000-123456"]
+  assert.deepEqual(archivedIndexChanges("123456", { ...lobby, rev: 9 }), {
+    "userGames/a/1000-123456": { ...entry, rev: 9, archived: true },
+    "userGames/b/1000-123456": { ...entry, rev: 9, archived: true },
+  })
+  assert.deepEqual(archivedIndexChanges("123456", { players: [{ name: "no id" }] }), {})
 })
 
 test("a damaged or very old game never blocks a write: nothing throws or is refused", () => {

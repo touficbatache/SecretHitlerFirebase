@@ -192,16 +192,52 @@ test("players can't read or write what tells whether the lists of games are comp
   assert.equal(await request("DELETE", "migrations/userGames", "alice"), 401)
 })
 
-test("the games have an index on visibility, for the public games list", async () => {
-  const query: string = `orderBy="visibility"&equalTo="public"`
-  // The database refuses a query that has no index, even from an admin
+test("players can't read or write archived games: they hold every secret too", async () => {
+  const archived: string = "archivedGames/1000-111111"
+  const copy: object = { ownerId: "alice", players: [{ id: "alice", role: "hitler" }] }
+  assert.equal(
+    await request("PUT", archived, "admin", { ...copy, connected: { alice: true } }),
+    200,
+  )
+  for (const uid of ["alice", "mallory", null]) {
+    assert.equal(await request("GET", archived, uid), 401, `${uid}: the game`)
+    assert.equal(await request("GET", `${archived}/players/0/role`, uid), 401, `${uid}: a part`)
+    assert.equal(await request("GET", `${archived}/connected`, uid), 401, `${uid}: who was online`)
+    assert.equal(await request("GET", "archivedGames", uid), 401, `${uid}: the list`)
+  }
+  assert.equal(await request("PUT", `${archived}/connected/alice`, "alice", false), 401)
+  assert.equal(await request("DELETE", archived, "alice"), 401)
+})
+
+test("a player whose game is gone can't bring part of it back", async () => {
+  // Their app still says whether it's online
+  assert.equal(await request("PUT", "ongoingGames/222222/connected/alice", "alice", false), 401)
+  assert.equal(await stored("ongoingGames/222222"), null)
+})
+
+/** The games a query gives. The database refuses one that has no index, even from an admin. */
+async function gamesWhere(query: string): Promise<string[]> {
   const res: Response = await fetch(
     `${DATABASE_URL}/ongoingGames.json?${RULES_NAMESPACE}&${query}`,
     { headers: { Authorization: "Bearer owner" } },
   )
   const body: string = await res.text()
   assert.equal(res.status, 200, body)
-  assert.deepEqual(JSON.parse(body), {}, "no public game here")
+  return Object.keys(JSON.parse(body))
+}
+
+test("the games have an index on visibility, for the public games list", async () => {
+  assert.deepEqual(await gamesWhere(`orderBy="visibility"&equalTo="public"`), [])
+})
+
+test("the games have an index on their last change, for the cleanup of old ones", async () => {
+  const games: Record<string, number> = { "333331": 0, "333332": 1, "333333": 500, "333334": 501 }
+  for (const [code, updatedAt] of Object.entries(games)) {
+    assert.equal(await request("PUT", `ongoingGames/${code}`, "admin", { updatedAt }), 200)
+  }
+  const query: string = `orderBy="updatedAt"&startAt=1&endAt=500&limitToFirst=5`
+  // Without 111111, which has no updatedAt
+  assert.deepEqual((await gamesWhere(query)).sort(), ["333332", "333333"])
 })
 
 const SETTINGS: string = "users/alice/settings"

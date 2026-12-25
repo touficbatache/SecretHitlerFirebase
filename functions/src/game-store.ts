@@ -1,13 +1,13 @@
 import * as admin from "firebase-admin"
 
 import * as constants from "./constants"
-import { indexChanges } from "./game-index"
+import { archivedIndexChanges, gameKey, indexChanges } from "./game-index"
 import { assertLockHeld, GameLockContext } from "./handlers/game-lock"
+import { ChamberStatus } from "./objects"
 import { playerViews } from "./player-views"
 
 /**
- * Saves changes to a game. Every write to a game goes through here or deleteGame, because each
- * one must also rewrite what every player sees (see player-views.ts), and the game's entry in
+ * Saves changes to a game. Every write to a game goes through this file, because each one must also rewrite what every player sees (see player-views.ts), and the game's entry in
  * their Game history (see game-index.ts). It's all one atomic write: a player never sees a phase
  * without the cards that go with it.
  *
@@ -53,19 +53,63 @@ export async function commitGame(
 }
 
 /**
+ * Closes a lobby for everyone in it. Clients see the empty player list from the first write and
+ * leave, then the game goes. Nothing can join in between: requests on a game run one at a time.
+ */
+export async function closeLobby(
+  lock: GameLockContext,
+  gameCode: string,
+  game: any,
+): Promise<void> {
+  await commitGame(lock, gameCode, game, {
+    [constants.DATABASE_NODE_PLAYERS]: null,
+    // Marked in the same write: if this request ends here, the next one on the game deletes it
+    [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.deleted],
+  })
+  await deleteGame(lock, gameCode)
+}
+
+/**
  * Removes a game, and everything stored about it elsewhere. Only for a lobby whose players were
- * removed first: that write takes it out of their Game history (see unJoinGame).
+ * removed first: that write takes it out of their Game history (see closeLobby).
  */
 export async function deleteGame(lock: GameLockContext, gameCode: string): Promise<void> {
+  assertLockHeld(lock)
+  await admin.database().ref().update(_removal(gameCode))
+}
+
+/**
+ * Moves a started game out of the way, which frees its code. A copy stays in `archivedGames`, and
+ * the game stays in its players' Game history. All in one write: it's never in neither place.
+ *
+ * @param snapshot the game as stored, to copy it exactly.
+ */
+export async function archiveGame(
+  lock: GameLockContext,
+  gameCode: string,
+  snapshot: admin.database.DataSnapshot,
+): Promise<void> {
+  const game: any = snapshot.val()
   assertLockHeld(lock)
   await admin
     .database()
     .ref()
     .update({
-      [`${constants.DATABASE_NODE_ONGOING_GAMES}/${gameCode}`]: null,
-      [`${constants.DATABASE_NODE_PLAYER_VIEWS}/${gameCode}`]: null,
-      [`${constants.DATABASE_NODE_ACTION_RECEIPTS}/${gameCode}`]: null,
+      // exportVal() keeps the priorities, which val() leaves out
+      [`${constants.DATABASE_NODE_ARCHIVED_GAMES}/${gameKey(gameCode, game)}`]:
+        snapshot.exportVal(),
+      ...archivedIndexChanges(gameCode, game),
+      ..._removal(gameCode),
     })
+}
+
+/** The writes that remove a game and what is stored about it under its code. */
+function _removal(gameCode: string): Record<string, null> {
+  return {
+    [`${constants.DATABASE_NODE_ONGOING_GAMES}/${gameCode}`]: null,
+    [`${constants.DATABASE_NODE_PLAYER_VIEWS}/${gameCode}`]: null,
+    [`${constants.DATABASE_NODE_ACTION_RECEIPTS}/${gameCode}`]: null,
+  }
 }
 
 /** The game once `changes` are saved, in the shape `getGameData` returns. `game` isn't changed. */

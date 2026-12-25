@@ -66,7 +66,7 @@ export async function gameDataHandler(
     }
     if (data[constants.DATABASE_NODE_STATUS] === ChamberStatus[ChamberStatus.deleted]) {
       // A lobby whose owner closed it, left behind by a request that ended between the two
-      // writes of unJoinGame. It has no players left to close it again: finish removing it.
+      // writes of closeLobby. It has no players left to close it again: finish removing it.
       await deleteGame(lock, code)
       sendError(res, "GAME_NOT_FOUND")
       return
@@ -117,7 +117,7 @@ export async function getGameData(gameCode: string) {
  * lists split from their comma-separated strings. Changes `data` in place.
  */
 export function decodeGameData(data: any) {
-  // A lobby being closed has no players left (see unJoinGame)
+  // A lobby being closed has no players left (see closeLobby)
   data[constants.DATABASE_NODE_PLAYERS] = Object.values(data[constants.DATABASE_NODE_PLAYERS] ?? {})
   if (data[constants.DATABASE_NODE_SESSIONS] != null) {
     data[constants.DATABASE_NODE_SESSIONS] = Object.values(data[constants.DATABASE_NODE_SESSIONS])

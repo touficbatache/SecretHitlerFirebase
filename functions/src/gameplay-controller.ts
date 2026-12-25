@@ -15,8 +15,9 @@ import {
   toEngineState,
 } from "./engine-adapter"
 import { ErrorCode, sendError, sendInternalError, sendRuleError } from "./errors"
+import { cleanUpOldGames } from "./game-cleanup"
 import { claimGameCode, recordGameCreation } from "./game-creation"
-import { commitGame, deleteGame, withChanges } from "./game-store"
+import { closeLobby, commitGame, withChanges } from "./game-store"
 import { getGameData } from "./handlers/game-data-handler"
 import { GameLockContext } from "./handlers/game-lock"
 import { ChamberStatus, GameVisibility } from "./objects"
@@ -27,7 +28,9 @@ import Reference = database.Reference
 export async function newGame(req: Request, res: Response): Promise<void> {
   try {
     const gameCode: string | undefined = await _createLobby(res)
-    if (gameCode !== undefined) handleCreated(res, { code: gameCode })
+    if (gameCode === undefined) return
+    await cleanUpOldGames()
+    handleCreated(res, { code: gameCode })
   } catch (err) {
     sendInternalError(res, err)
   }
@@ -238,14 +241,7 @@ export async function unJoinGame(req: Request, res: Response): Promise<void> {
     }
 
     if (gameData[constants.DATABASE_NODE_OWNER_ID] === userId) {
-      // Clients see the empty player list from the first write and leave, then the game goes.
-      // Nothing can join in between: requests on a game run one at a time.
-      await commitGame(res.locals.gameLock, gameCode, gameData, {
-        [constants.DATABASE_NODE_PLAYERS]: null,
-        // Marked in the same write, so a join arriving during the pause is rejected.
-        [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.deleted],
-      })
-      await deleteGame(res.locals.gameLock, gameCode)
+      await closeLobby(res.locals.gameLock, gameCode, gameData)
     } else {
       await commitGame(res.locals.gameLock, gameCode, gameData, {
         [`${constants.DATABASE_NODE_CONNECTED}/${userId}`]: null,

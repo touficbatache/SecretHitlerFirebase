@@ -22,6 +22,8 @@ export interface GameInfo {
   visibility: GameVisibility
   status: ChamberStatus
   subStatus: ChamberSubStatus
+  /** True once the game is no longer in ongoingGames: its code may be another game's by now. */
+  archived?: boolean
 }
 
 /** An entry as stored, with the `rev` of the game it was made from (0 if the game has none). */
@@ -38,12 +40,23 @@ const FILL_BATCH_SIZE: number = 20
  * whatever an old game holds or lacks: that would block the game's moves.
  */
 export function indexChanges(gameCode: string, before: any, after: any): Record<string, unknown> {
-  const key: string = _entryKey(gameCode, after)
+  const key: string = gameKey(gameCode, after)
   const entry: GameEntry = _entry(gameCode, after)
   return Object.fromEntries([
     ..._playerIds(before).map((id: string) => [_entryPath(id, key), null]),
     ..._playerIds(after).map((id: string) => [_entryPath(id, key), entry]),
   ])
+}
+
+/**
+ * The writes that mark a game as archived in its players' lists. Each entry is written whole: it
+ * then says what it should even if it was missing.
+ */
+export function archivedIndexChanges(gameCode: string, game: any): Record<string, unknown> {
+  const entry: GameEntry = { ..._entry(gameCode, game), archived: true }
+  return Object.fromEntries(
+    _playerIds(game).map((id: string) => [_entryPath(id, gameKey(gameCode, game)), entry]),
+  )
 }
 
 /** The games this player is in, newest first. */
@@ -102,7 +115,7 @@ async function _fillIndex(games: Record<string, any>): Promise<void> {
 
 /** Whether the index holds this version of the game, for each of its players. */
 function _isIndexed(gameCode: string, game: any, index: any): boolean {
-  const key: string = _entryKey(gameCode, game)
+  const key: string = gameKey(gameCode, game)
   return (
     game[constants.DATABASE_NODE_UPDATED_AT] !== undefined &&
     _playerIds(game).every((id: string) => index[id]?.[key]?.rev === _rev(game))
@@ -172,8 +185,8 @@ function _info(entry: GameEntry): GameInfo {
   return info
 }
 
-/** With the time of creation, so that a later game with the same code gets its own entry. */
-function _entryKey(gameCode: string, game: any): string {
+/** With the time of creation, so that a later game with the same code gets its own key. */
+export function gameKey(gameCode: string, game: any): string {
   const createdAt: unknown = game[constants.DATABASE_NODE_CREATED_AT]
   return `${Number.isInteger(createdAt) ? createdAt : 0}-${gameCode}`
 }

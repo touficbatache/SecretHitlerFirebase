@@ -191,6 +191,21 @@ sets `migrations/userGames`. Until that is set, every call still reads all the g
 functions are ever rolled back to a version without the list and then deployed again, delete
 `migrations/userGames` in the Firebase console: the next call adds what is missing.
 
+### Old games
+
+A game that nobody has changed for 30 days (see its `updatedAt`) is old. Each call to `/newGame`
+removes up to 5 of them, the oldest first, which frees their codes (`functions/src/game-cleanup.ts`). There is no
+scheduled job, so this costs nothing while nobody plays.
+
+- A lobby that never started is deleted. It also leaves its players' Game history.
+- Any other game moves to `archivedGames/[CREATED_AT]-[GAMECODE]`, exactly as it was. It stays in
+  its players' Game history, marked `archived`. Only the API can read the archive: it has all the
+  secrets.
+
+A game that a request is working on is skipped, and so is a game without `updatedAt`. To bring a
+game back by hand, copy it from the archive to `ongoingGames/[GAMECODE]` if that code is still free,
+set its `updatedAt` to now, then have one of its players join it with its code.
+
 ## API description
 
 The API runs in `europe-west1`, next to the database: `https://europe-west1-[project-id].cloudfunctions.net/api/[route]/`. Locally, in the emulator:

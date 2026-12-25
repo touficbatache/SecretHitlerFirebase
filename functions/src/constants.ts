@@ -8,13 +8,15 @@ export const DATABASE_NODE_ID: string = "id"
 export const DATABASE_NODE_ONGOING_GAMES: string = "ongoingGames"
 /**
  * Each player's last successful action, so a retry gets the same response (see /action). Kept
- * outside ongoingGames: the database rules grant clients no access to it. To remove along with
- * a finished game once games are archived (#1).
+ * outside ongoingGames: the database rules grant clients no access to it.
  */
 export const DATABASE_NODE_ACTION_RECEIPTS: string = "actionReceipts"
 
 /** What each player may see of their game, by game code and player id (see player-views.ts). */
 export const DATABASE_NODE_PLAYER_VIEWS: string = "playerViews"
+
+/** Copies of old started games, by creation time and code (see game-cleanup.ts). */
+export const DATABASE_NODE_ARCHIVED_GAMES: string = "archivedGames"
 
 /** What the Game history page shows, by player id (see game-index.ts). */
 export const DATABASE_NODE_USER_GAMES: string = "userGames"
