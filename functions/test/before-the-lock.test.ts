@@ -72,7 +72,6 @@ async function whileLocked(code: string, request: () => Promise<ApiResult>): Pro
 const body: (code: unknown) => Record<string, unknown> = (code: unknown) => ({
   code,
   action: { type: "nominate", chancellorId: "randId3" },
-  vote: true,
   visibility: "public",
   hidePicsGameInfo: false,
   skipLongIntro: true,
@@ -85,7 +84,7 @@ const ROUTES: string[] = [
   "unJoinGame",
   "startGame",
   "setGameVisibility",
-  "vote",
+  "syncView",
   "playAgain",
 ]
 

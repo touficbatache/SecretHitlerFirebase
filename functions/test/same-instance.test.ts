@@ -184,10 +184,6 @@ test("a request whose lock is about to expire writes nothing and answers GAME_BU
     ],
     ["unJoinGame by the owner", () => api("unJoinGame", { code: closing }, as("randId0"))],
     ["action", () => act(started, nominate, { ...as("randId1"), actionId: "nominate-1" })],
-    [
-      "a legacy route",
-      () => api("chooseChancellor", { code: started, chancellorId: "randId3" }, as("randId1")),
-    ],
     ["advance", () => api("advance", { code: paused }, as("randId0"))],
     [
       "an action after a pause",

@@ -14,7 +14,7 @@ import {
   toDatabase,
   toEngineState,
 } from "./engine-adapter"
-import { ErrorCode, sendError, sendInternalError, sendRuleError } from "./errors"
+import { sendError, sendInternalError, sendRuleError } from "./errors"
 import { cleanUpOldGames } from "./game-cleanup"
 import { claimGameCode, recordGameCreation } from "./game-creation"
 import { closeLobby, commitGame, withChanges } from "./game-store"
@@ -354,8 +354,8 @@ function _pictures(players: Player[]): string[] {
 }
 
 /**
- * The gameplay endpoints below only turn requests into rules engine actions: the engine decides
- * whether an action is allowed and what it changes (see engine/README.md).
+ * The endpoints below only turn requests into rules engine actions: the engine decides whether an
+ * action is allowed and what it changes (see engine/README.md).
  */
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
@@ -368,20 +368,6 @@ export type PlayerAction = DistributiveOmit<PlayedAction, "by">
 
 /** Client-generated, so a retry can be recognized. A UUID fits. */
 const ACTION_ID: RegExp = /^[A-Za-z0-9_-]{1,64}$/
-
-/**
- * POST /action { code, actionId?, action }: plays one move.
- *
- * `action` is an engine action without `by`, e.g. `{ type: "vote", ja: true }`. The response is
- * `{ code }`, plus what a power showed the President: `policies` for a policy peek, `membership`
- * for an investigation.
- *
- * With an `actionId`, sending the same request again is safe: once an action has succeeded, a
- * retry with its id gets the same response and changes nothing.
- */
-export async function act(req: Request, res: Response): Promise<void> {
-  await _act(req, res, () => parseAction(req.body.action) ?? "INVALID_REQUEST")
-}
 
 /** Validates a client's action. Returns undefined if it's malformed. */
 export function parseAction(raw: unknown): PlayerAction | undefined {
@@ -416,43 +402,6 @@ export function parseAction(raw: unknown): PlayerAction | undefined {
   }
 }
 
-/**
- * The routes from before /action, kept so that apps loaded before a deploy keep working until
- * they reload. They take the same path as /action. To remove once no app calls them.
- */
-export const legacyRoutes: Record<string, (req: Request, res: Response) => Promise<void>> = {
-  chooseChancellor: (req: Request, res: Response) =>
-    _act(req, res, () => parseAction({ type: "nominate", chancellorId: req.body.chancellorId })),
-  vote: (req: Request, res: Response) =>
-    _act(req, res, () => parseAction({ type: "vote", ja: req.body.vote })),
-  presidentDiscardPolicy: (req: Request, res: Response) =>
-    _act(req, res, (state: GameState) =>
-      state.phase.name === "presidentDiscard"
-        ? parseAction({ type: "discard", policy: req.body.policy })
-        : "WRONG_PHASE",
-    ),
-  chancellorDiscardPolicy: (req: Request, res: Response) =>
-    _act(req, res, (state: GameState) =>
-      state.phase.name === "chancellorDiscard"
-        ? parseAction({ type: "discard", policy: req.body.policy })
-        : "WRONG_PHASE",
-    ),
-  askForVeto: (req: Request, res: Response) => _act(req, res, () => ({ type: "proposeVeto" })),
-  answerVeto: (req: Request, res: Response) =>
-    _act(req, res, () =>
-      typeof req.body.refuseVeto === "boolean"
-        ? { type: "answerVeto", accept: !req.body.refuseVeto }
-        : undefined,
-    ),
-  // A second call closes the policy peek or the investigation result
-  presidentialPower: (req: Request, res: Response) =>
-    _act(req, res, (state: GameState) =>
-      state.phase.name === "power" && state.phase.used && !state.phase.done
-        ? { type: "endPower" }
-        : parseAction({ type: "usePower", targetId: req.body.player }),
-    ),
-}
-
 /** Whether the game has a pending transition whose pause is over. */
 function _hasDueTransition(gameData: any): boolean {
   const pending: any = gameData?.[constants.DATABASE_NODE_PENDING_TRANSITION]
@@ -475,7 +424,7 @@ export async function runDueTransitions(
   const result: ApplyResult = apply(before, { type: "continue" }, secureRandom)
   if (result.error !== undefined) {
     // An unknown or impossible transition: drop it rather than retry it on every request
-    console.error(`Transition ${pending.kind} of game ${gameCode} failed:`, result.error.message)
+    console.error(`Transition ${pending.kind} failed:`, result.error.message)
     await commitGame(lock, gameCode, gameData, {
       [constants.DATABASE_NODE_PENDING_TRANSITION]: null,
     })
@@ -544,7 +493,7 @@ interface Receipt {
  * that is already stored. Undefined for any other request.
  *
  * A receipt is saved in the same atomic write as its move (see _save), so finding it means the
- * move was fully applied. Simulated requests are left to _act: only the game tells who plays.
+ * move was fully applied. Simulated requests are left to `act`: only the game tells who plays.
  */
 export async function retriedActionResponse(
   req: Request,
@@ -566,14 +515,16 @@ export async function retriedActionResponse(
 }
 
 /**
- * Plays one move on the request's game: checks it, applies it with the engine, saves the result
- * and responds. `makeAction` reads the request, and returns an error code if it can't.
+ * POST /action { code, actionId?, action }: plays one move.
+ *
+ * `action` is an engine action without `by`, e.g. `{ type: "vote", ja: true }`. The response is
+ * `{ code }`, plus what a power showed the President: `policies` for a policy peek, `membership`
+ * for an investigation.
+ *
+ * With an `actionId`, sending the same request again is safe: once an action has succeeded, a
+ * retry with its id gets the same response and changes nothing.
  */
-async function _act(
-  req: Request,
-  res: Response,
-  makeAction: (state: GameState) => PlayerAction | ErrorCode | undefined,
-): Promise<void> {
+export async function act(req: Request, res: Response): Promise<void> {
   try {
     const gameCode: string = res.locals.gameCode
     const gameData: any = res.locals.gameData
@@ -590,16 +541,12 @@ async function _act(
     }
     const before: GameState = toEngineState(gameData)
 
-    const made: PlayerAction | ErrorCode | undefined = makeAction(before)
-    if (made === undefined) {
+    const move: PlayerAction | undefined = parseAction(req.body.action)
+    if (move === undefined) {
       sendError(res, "INVALID_REQUEST")
       return
     }
-    if (typeof made === "string") {
-      sendError(res, made as ErrorCode)
-      return
-    }
-    const action: PlayedAction = { ...made, by: _actor(res, before, made) } as PlayedAction
+    const action: PlayedAction = { ...move, by: _actor(res, before, move) } as PlayedAction
 
     // A retry of an action that succeeded: same response, nothing changes. Checked before the
     // pause, since the action itself may have started it (the last vote, a discard...).
