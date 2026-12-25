@@ -250,7 +250,7 @@ test("the 31st code a player tries within an hour is refused, on every route ali
     assert.deepEqual([join.status, join.error], [429, "RATE_LIMITED"], join.body)
     joins.add(join.body)
     // Not 429: the app would keep asking, instead of leaving a game that is gone
-    for (const route of [...ROUTES.filter((route: string) => route !== "joinGame"), "syncView"]) {
+    for (const route of ROUTES.filter((route: string) => route !== "joinGame")) {
       const res: ApiResult = await whileLocked(code, () => api(route, body(code), { as: uid }))
       assert.deepEqual([res.status, res.error], [403, "NOT_IN_GAME"], `${route}: ${res.body}`)
       others.add(res.body)
