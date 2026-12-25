@@ -243,6 +243,10 @@ The player needs a nickname (`INVALID_REQUEST` without one). A player who is alr
 gets `ALREADY_IN_GAME`, even if the game is full or has started: this is how the app brings a
 player back into their game.
 
+To keep private games from being found by trying codes, an account can send 30 requests per hour on
+games it isn't in, joining one included. After that, `/joinGame` answers `RATE_LIMITED` and every
+other route `NOT_IN_GAME`, whether or not the game exists. The games a player is in never count.
+
 ### ==== Game owner: start the game ====
 
 *⚠️ GAME OWNER ONLY ⚠️*
@@ -399,7 +403,7 @@ content-type: application/json
 | `UNAUTHENTICATED` | 401 | Not logged in, or the login or App Check token is invalid |
 | `INVALID_REQUEST` | 400 | A field is missing or has the wrong type, the game code isn't 6 digits, or the player has no nickname to create or join a game with |
 | `GAME_NOT_FOUND` | 404 | No game with this code |
-| `NOT_IN_GAME` | 403 | The player isn't in this game |
+| `NOT_IN_GAME` | 403 | The player isn't in this game, or has tried too many codes of games they aren't in |
 | `NOT_OWNER` | 403 | Only the game's owner can do this |
 | `NOT_YOUR_TURN` | 403 | Another player has to act now |
 | `WRONG_PHASE` | 409 | The game has moved on, or hasn't started: the move was meant for another phase |
@@ -411,5 +415,5 @@ content-type: application/json
 | `INELIGIBLE` | 422 | This player can't be chosen: dead, term-limited, investigated before... |
 | `INVALID_ACTION` | 422 | This move isn't possible, like discarding a policy that isn't in hand |
 | `NOT_ENOUGH_PLAYERS` | 422 | A game needs at least 5 players |
-| `RATE_LIMITED` | 429 | This account created 10 games in the last hour. It can create another when the oldest is an hour old |
+| `RATE_LIMITED` | 429 | This account created 10 games, or tried 30 codes of games it isn't in, in the last hour. It can go on when the oldest is an hour old |
 | `INTERNAL` | 500 | Something went wrong. The details are only in the function logs |

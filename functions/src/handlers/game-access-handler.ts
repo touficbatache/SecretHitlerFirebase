@@ -4,7 +4,8 @@ import { NextFunction } from "express-serve-static-core"
 import * as constants from "../constants"
 import { isSimulated } from "../dev-mode"
 import { hasStarted } from "../engine-adapter"
-import { sendError, sendInternalError } from "../errors"
+import { sendError, sendInternalError, TOO_MANY_JOINS_MESSAGE } from "../errors"
+import { recordGameProbe } from "../game-creation"
 import {
   advanceWhileGameBusy,
   advanceWithoutLock,
@@ -27,6 +28,7 @@ export type GameRoute = "joinGame" | "action" | "advance"
  * - a game that doesn't exist;
  * - a caller who isn't one of the game's players. Otherwise anyone logged in could keep any game
  *   busy, just by sending requests with its code;
+ * - a caller who tried too many codes of games they aren't in (see recordGameProbe);
  * - /joinGame on a game that has started, from someone who isn't one of its players;
  * - /action sent again for a move that already succeeded (see retriedActionResponse);
  * - /advance when no transition is due (see advanceWithoutLock).
@@ -53,7 +55,26 @@ export function gameAccessHandler(route?: GameRoute): RequestHandler {
         getGameData(code),
         route === "action" ? retriedActionResponse(req, res, code) : undefined,
       ])
-      if (data == null) {
+
+      const isPlayer: boolean =
+        res.locals.uid !== undefined &&
+        data !== undefined &&
+        data[constants.DATABASE_NODE_PLAYERS].some(
+          (player: any) => player[constants.DATABASE_NODE_ID] === res.locals.uid,
+        )
+
+      // Counted before any answer that tells whether the game exists, on every route: they all do.
+      // Players of the game never count, so the limit can't stop anyone from playing.
+      if (!isPlayer && !isSimulated(res) && !(await recordGameProbe(res.locals.uid))) {
+        // The same answer whether or not the game exists. Only the page to join a game shows a
+        // RATE_LIMITED: on the other routes, the app would send the request again until the limit
+        // is over, where NOT_IN_GAME makes it leave a game that is gone.
+        if (route === "joinGame") sendError(res, "RATE_LIMITED", TOO_MANY_JOINS_MESSAGE)
+        else sendError(res, "NOT_IN_GAME")
+        return
+      }
+
+      if (data === undefined) {
         sendError(res, "GAME_NOT_FOUND")
         return
       }
@@ -66,10 +87,6 @@ export function gameAccessHandler(route?: GameRoute): RequestHandler {
       }
 
       const players: any[] = data[constants.DATABASE_NODE_PLAYERS]
-      const isPlayer: boolean =
-        res.locals.uid !== undefined &&
-        players.some((player: any) => player[constants.DATABASE_NODE_ID] === res.locals.uid)
-
       if (route === "joinGame") {
         // A lobby goes on to the lock, and so does a player of the game (ALREADY_IN_GAME).
         // The others get the answers joinGame would give them.
