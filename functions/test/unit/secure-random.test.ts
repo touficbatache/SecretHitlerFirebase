@@ -15,12 +15,12 @@ test("secureRandom covers [0, 1) evenly, like Math.random", () => {
   for (const count of buckets) assert.ok(Math.abs(count - 10_000) < 600, buckets.join(" "))
 })
 
-test("a game code is 6 digits from 1 to 9, and uses them all", () => {
+test("a game code is 6 digits, and uses all of 0 to 9", () => {
   const seen: Set<string> = new Set()
   for (let i: number = 0; i < 1000; i++) {
     const code: string = randomGameCode()
-    assert.match(code, /^[1-9]{6}$/)
+    assert.match(code, /^\d{6}$/)
     for (const digit of code) seen.add(digit)
   }
-  assert.equal(seen.size, 9)
+  assert.equal(seen.size, 10)
 })

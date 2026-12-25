@@ -19,7 +19,7 @@ import {
 } from "../src/game-creation"
 import { joinGame, newGame } from "../src/gameplay-controller"
 
-import { game, getGame, putGame, read, write } from "./helpers"
+import { act, api, ApiResult, game, getGame, putGame, read, waitForGame, write } from "./helpers"
 
 before(() => {
   assert.ok(process.env.FIREBASE_DATABASE_EMULATOR_HOST, "only runs against the emulator")
@@ -179,6 +179,42 @@ test("the same code claimed 8 times at once has exactly one winner", async () =>
   assert.equal((await getGame("950030")).ownerId, `owner-${winners[0]}`)
 })
 
+test("a code that starts with 0 can be created, joined and played", async () => {
+  const code: string = "012345"
+  await write(`ongoingGames/${code}`, null)
+  assert.equal(await claimGameCode(lobby("zero-0"), codes(code).draw), code)
+
+  for (const uid of ["zero-1", "zero-2", "zero-3", "zero-4"]) {
+    const join: ApiResult = await api("joinGame", { code }, { as: uid })
+    assert.equal(join.status, 200, join.body)
+    assert.deepEqual(JSON.parse(join.body), { code })
+  }
+  const start: ApiResult = await api(
+    "startGame",
+    { code, hidePicsGameInfo: false, skipLongIntro: true },
+    { as: "zero-0" },
+  )
+  assert.equal(start.status, 200, start.body)
+  const started: any = await waitForGame(
+    code,
+    (g: any) => g.pendingTransition === undefined,
+    "the end of the intro",
+  )
+
+  const presidentId: string = started.currentSession.presidentId
+  const chancellorId: string = presidentId === "zero-0" ? "zero-1" : "zero-0"
+  const move: ApiResult = await act(code, { type: "nominate", chancellorId }, { as: presidentId })
+  assert.equal(move.status, 200, move.body)
+  assert.equal((await getGame(code)).currentSession.chancellorId, chancellorId)
+
+  const list: ApiResult = await api("getGamesForSelf", {}, { as: "zero-0" })
+  assert.deepEqual(
+    JSON.parse(list.body).map((info: any) => info.code),
+    [code],
+    "the 0 is still there in the list of games",
+  )
+})
+
 test("an account's creations are counted one by one, even when they arrive together", async () => {
   const uid: string = "creator-together"
   await write(`gameCreations/${uid}`, null)
@@ -218,7 +254,7 @@ test("a new game is stored as before, with the name from the player's account", 
   const before: number = Date.now()
   const res: HandlerResult = await call(newGame, uid)
   assert.equal(res.status, 201, JSON.stringify(res.body))
-  assert.match(res.body.code, /^[1-9]{6}$/)
+  assert.match(res.body.code, /^\d{6}$/)
   assert.deepEqual(lookups, [uid])
 
   const stored: any = await getGame(res.body.code)
