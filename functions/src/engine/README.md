@@ -34,7 +34,7 @@ viewFor(state, "ann") // what Ann may see: her role, her hand, never the draw pi
   - their own role and their fellow fascists (Hitler only knows them in 5–6 player games),
   - their investigations' results, as a team, not a role,
   - the policies in their hand, and their policy peek,
-  - the votes once everyone has voted.
+  - the votes once everyone has voted, including the ones that ended the game by electing Hitler.
 
   Other players see none of this. Pass an id that isn't a player for a spectator's view.
 
