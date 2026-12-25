@@ -7,10 +7,20 @@
  * the rules don't cover (names, settings...), in the same field names as the game node wherever
  * the meaning is the same. A picture names its player's role, so it follows the role: it's only
  * in the views of the players who know it.
+ *
+ * A public game also has one view for everyone who watches it (`spectatorViews/<code>`).
  */
 import * as constants from "./constants"
 import { PlayerInfo, PlayerView, Policy, PublicSession, Role, rules, viewFor } from "./engine"
 import { csv, hasStarted, phaseFields, toEngineState } from "./engine-adapter"
+import { GameVisibility } from "./objects"
+
+/**
+ * Who a spectator is for the rules engine, which compares ids: nobody. Player ids are keys in the
+ * database, and a key can't have a "#", so this is never a player's id. It must not be undefined
+ * either: that would match a government that has no chancellor yet.
+ */
+const SPECTATOR_ID: string = "#spectator"
 
 /** To raise when the format changes in a way that apps already open can't read. */
 export const PLAYER_VIEW_SCHEMA: number = 1
@@ -27,7 +37,7 @@ interface Table {
   pendingTransition?: Record<string, unknown>
   /**
    * The lobby where this game's players play again. Only for them: it's a private game, so a
-   * spectator's view must never have this.
+   * spectator's view must never have this (see spectatorView).
    */
   nextGameCode?: string
   names: Record<string, string>
@@ -59,6 +69,29 @@ export function playerViews(game: any): Record<string, StoredView> {
 
   const state: ReturnType<typeof toEngineState> = toEngineState(game)
   return Object.fromEntries(ids.map((id: string) => [id, _encode(viewFor(state, id), table)]))
+}
+
+/**
+ * What anyone may see of a public game that has started: the players' view without anything that
+ * only some of them know. Null for any other game, to store as is: that removes the view.
+ *
+ * Part of every write to a game, so it never throws: at worst nobody can watch, but the players
+ * can still play.
+ */
+export function spectatorView(game: any): StoredView | null {
+  if (game[constants.DATABASE_NODE_VISIBILITY] !== GameVisibility.PUBLIC || !hasStarted(game)) {
+    return null
+  }
+  try {
+    const table: Table = _table(game, game[constants.DATABASE_NODE_PLAYERS] ?? [])
+    return _encode(viewFor(toEngineState(game), SPECTATOR_ID), {
+      ...table,
+      nextGameCode: undefined,
+    })
+  } catch (err: any) {
+    console.error("Making a spectator view failed", err)
+    return null
+  }
 }
 
 function _table(game: any, players: any[]): Table {

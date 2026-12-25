@@ -5,7 +5,7 @@ import { test } from "node:test"
 import { Action, GameState, legalActions, Rng, seededRng } from "../src/engine"
 import { toEngineState } from "../src/engine-adapter"
 import { decodeGameData } from "../src/handlers/game-data-handler"
-import { playerViews } from "../src/player-views"
+import { playerViews, spectatorView } from "../src/player-views"
 
 import {
   act,
@@ -24,6 +24,9 @@ const PLAYERS: string[] = ["ann", "ben", "cat", "dan", "eve", "fay", "gus"]
 
 const viewsOf: (code: string) => Promise<any> = (code: string) => read(`playerViews/${code}`)
 
+const spectatorViewOf: (code: string) => Promise<any> = (code: string) =>
+  read(`spectatorViews/${code}`)
+
 async function call(path: string, code: string, as: string, body: object = {}): Promise<void> {
   const res: ApiResult = await api(path, { code, ...body }, { as })
   assert.equal(res.status, 200, `${path} as ${as}: ${res.body}`)
@@ -35,7 +38,9 @@ async function checkViews(code: string, rev: number, after: string): Promise<any
   assert.equal(stored.rev, rev, `${after}: written once`)
   const views: any = await viewsOf(code)
   // Through JSON, as the database gives lists back: an object with number keys may be a list
-  assert.deepEqual(normal(views), normal(playerViews(decodeGameData(stored))), after)
+  const decoded: any = decodeGameData(structuredClone(stored))
+  assert.deepEqual(normal(views), normal(playerViews(decoded)), after)
+  assert.deepEqual(normal(await spectatorViewOf(code)), normal(spectatorView(decoded)), after)
   return stored
 }
 
@@ -67,6 +72,7 @@ test("every write from the lobby to the end of a game keeps every player's view 
   let rev: number = lobbyRev
   await call("setGameVisibility", code, "ann", { visibility: "public" })
   await checkViews(code, ++rev, "setGameVisibility")
+  assert.equal(await spectatorViewOf(code), null, "there is nothing to watch in a lobby")
   await call("unJoinGame", code, "gus")
   await checkViews(code, ++rev, "gus leaves")
   assert.equal((await viewsOf(code)).gus, undefined, "gus's view is gone")
@@ -75,6 +81,7 @@ test("every write from the lobby to the end of a game keeps every player's view 
 
   await call("startGame", code, "ann", { hidePicsGameInfo: false, skipLongIntro: true })
   let stored: any = await checkViews(code, ++rev, "startGame")
+  assert.equal((await spectatorViewOf(code)).status, "settingUp")
 
   const rng: Rng = seededRng(5)
   for (let move: number = 0; stored.status !== "gameEnded"; move++) {
@@ -100,6 +107,64 @@ test("every write from the lobby to the end of a game keeps every player's view 
       "everyone's role shows at the end",
     )
   }
+
+  // The players go on to a private lobby: spectators don't get its code
+  await call("playAgain", code, "ann")
+  await checkViews(code, ++rev, "playAgain")
+  assert.match((await viewsOf(code)).ben.nextGameCode, /^\d{6}$/)
+  const watched: any = await spectatorViewOf(code)
+  assert.equal(watched.rev, rev)
+  assert.equal(watched.status, "gameEnded")
+  assert.equal(watched.nextGameCode, undefined)
+})
+
+test("a game can be watched only while it's public, from the moment that is set", async () => {
+  const code: string = "970003"
+  await putGame(
+    code,
+    game({
+      status: "legislativeSession",
+      subStatus: "legislativeSession_presidentDiscardingPolicy",
+      currentSession: {
+        presidentId: "randId1",
+        chancellorId: "randId3",
+        votes: Object.fromEntries(PLAYERS.map((_: string, i: number) => [`randId${i}`, true])),
+        hasSucceeded: true,
+        presidentPolicies: "liberal,fascist,fascist",
+      },
+      policies: { drawPile: "liberal,liberal,fascist,fascist" },
+    }),
+  )
+  await call("syncView", code, "randId0")
+  assert.equal(await spectatorViewOf(code), null, "private")
+
+  await call("setGameVisibility", code, "randId0", { visibility: "public" })
+  const view: any = await spectatorViewOf(code)
+  assert.equal(view.currentSession.chancellorId, "randId3")
+  assert.equal(view.hand, undefined)
+  assert.equal((await viewsOf(code)).randId1.hand, "liberal,fascist,fascist")
+
+  const recorder: ReturnType<typeof recordEvents> = recordEvents(`spectatorViews/${code}`)
+  try {
+    await sleep(300)
+    const discard: Record<string, unknown> = { type: "discard", policy: "fascist" }
+    assert.equal((await act(code, discard, { as: "randId1" })).status, 200)
+    await sleep(300)
+    assert.equal(recorder.events.length, 2, "a move is a single update for spectators too")
+    assert.equal(recorder.events[1].data.subStatus, "legislativeSession_chancellorDiscardingPolicy")
+
+    await call("setGameVisibility", code, "randId0", { visibility: "private" })
+    await sleep(300)
+    assert.equal(recorder.events[recorder.events.length - 1].data, null, "cut off at once")
+  } finally {
+    recorder.stop()
+  }
+  assert.equal(await spectatorViewOf(code), null)
+  assert.equal(
+    (await act(code, { type: "discard", policy: "fascist" }, { as: "randId3" })).status,
+    200,
+  )
+  assert.equal(await spectatorViewOf(code), null, "and it stays private")
 })
 
 test("a move reaches a player's screen as a single update", async () => {
@@ -169,8 +234,10 @@ test("/syncView makes missing views again, only for the game's players", async (
 test("closing a lobby removes the views and everything else about the game", async () => {
   const { code } = await lobby()
   await write(`actionReceipts/${code}/ann`, { id: "x", response: {} })
+  await write(`spectatorViews/${code}`, { rev: 1 })
   await call("unJoinGame", code, "ann")
   assert.equal(await getGame(code), null)
   assert.equal(await viewsOf(code), null)
   assert.equal(await read(`actionReceipts/${code}`), null)
+  assert.equal(await spectatorViewOf(code), null)
 })

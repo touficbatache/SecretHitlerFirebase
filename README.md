@@ -164,7 +164,7 @@ Environments, production, Required reviewers).
 
 ## What players can read
 
-The database holds two things about a game:
+The database holds three things about a game:
 
 - `ongoingGames/[GAMECODE]`: the whole game, secrets included (roles, draw pile, hands). Only
   the API can read it, except `connected` (who is online), which the game's players can read.
@@ -173,12 +173,16 @@ The database holds two things about a game:
   player know them), the phase, the board, how many policies are left, who has voted, and this
   player's own `hand`, `ownVote` and `peekedPolicies`. Once the game is over, it also has
   `nextGameCode` if someone chose to play again.
+- `spectatorViews/[GAMECODE]`: what anyone may know, in the same format, for a public game that has
+  started. Every signed-in user can read it, to watch the game live. It has no hand, no ballot
+  before the votes are shown, no role before the end, and never `nextGameCode`. It goes away as
+  soon as the game is made private.
 
 Every write to a game goes through `commitGame` (`functions/src/game-store.ts`), which rewrites all
-the views, and each player's entry in `userGames` (see below), in the same atomic write. The rules
-engine decides what each player may know (`viewFor`).
+the views, the spectators' included, and each player's entry in `userGames` (see below), in the same
+atomic write. The rules engine decides what each player may know (`viewFor`).
 
-Never store a secret where a database rule lets players read.
+Never store a secret where a database rule lets players or spectators read.
 
 ### Game history
 
@@ -190,6 +194,22 @@ The games from before this list are added to it by the first call to `/getGamesF
 sets `migrations/userGames`. Until that is set, every call still reads all the games. If the
 functions are ever rolled back to a version without the list and then deployed again, delete
 `migrations/userGames` in the Firebase console: the next call adds what is missing.
+
+### Old games
+
+A game that nobody has changed for 30 days (see its `updatedAt`) is old. Each call to `/newGame`
+removes up to 5 of them, the oldest first, which frees their codes
+(`functions/src/game-cleanup.ts`). There is no scheduled job, so this costs nothing while nobody
+plays.
+
+- A lobby that never started is deleted. It also leaves its players' Game history.
+- Any other game moves to `archivedGames/[CREATED_AT]-[GAMECODE]`, exactly as it was. It stays in
+  its players' Game history, marked `archived`. Only the API can read the archive: it has all the
+  secrets.
+
+A game that a request is working on is skipped, and so is a game without `updatedAt`. To bring a
+game back by hand, copy it from the archive to `ongoingGames/[GAMECODE]` if that code is still free,
+set its `updatedAt` to now, then have one of its players join it with its code.
 
 ## API description
 

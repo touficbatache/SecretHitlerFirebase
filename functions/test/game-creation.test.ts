@@ -6,7 +6,7 @@
  * a stand-in.
  */
 import * as assert from "node:assert/strict"
-import { after, afterEach, before, test } from "node:test"
+import { after, afterEach, before, test, TestContext } from "node:test"
 
 import * as admin from "firebase-admin"
 
@@ -18,6 +18,7 @@ import {
   recordGameCreation,
 } from "../src/game-creation"
 import { joinGame, newGame, playAgain } from "../src/gameplay-controller"
+import { lockDatabase } from "../src/handlers/game-lock"
 
 import { act, api, ApiResult, game, getGame, putGame, read, waitForGame, write } from "./helpers"
 
@@ -271,6 +272,40 @@ test("a new game is stored as before, with the name from the player's account", 
     updatedAt: stored.updatedAt,
   })
   assert.ok(stored.updatedAt >= stored.createdAt && stored.updatedAt <= Date.now())
+})
+
+test("a game is created even when removing the old ones fails", async (t: TestContext) => {
+  const uid: string = "account-cleanup"
+  await write(`gameCreations/${uid}`, null)
+  stubAccounts("alice")
+  // The oldest of all the games here, so that the cleanup gets to it
+  await putGame("950040", { ...lobby("first-owner"), updatedAt: 1 })
+  const real: typeof lockDatabase.transaction = lockDatabase.transaction
+  t.after(() => (lockDatabase.transaction = real))
+  t.mock.method(console, "warn", () => undefined)
+
+  // Creating a game takes no lock, only the cleanup does
+  let tries: number = 0
+  lockDatabase.transaction = () => {
+    tries++
+    return Promise.reject(new Error("disconnect"))
+  }
+  assert.equal((await call(newGame, uid)).status, 201)
+  assert.ok(tries > 0, "the cleanup ran")
+  assert.equal((await getGame("950040")).ownerId, "first-owner")
+
+  // The list of old games can't even be read
+  lockDatabase.transaction = real
+  const query: any = Object.getPrototypeOf(admin.database().ref("x").orderByKey())
+  const once: any = t.mock.method(query, "once", () => Promise.reject(new Error("disconnect")))
+  const errors: any = t.mock.method(console, "error", () => undefined)
+  assert.equal((await call(newGame, uid)).status, 201)
+  assert.equal(once.mock.callCount(), 1)
+  assert.equal(errors.mock.callCount(), 1)
+  once.mock.restore()
+
+  assert.equal((await call(newGame, uid)).status, 201)
+  assert.equal(await getGame("950040"), null, "the next one removes it")
 })
 
 test("a player without a name can't create a game: INVALID_REQUEST, and nothing is counted", async () => {
