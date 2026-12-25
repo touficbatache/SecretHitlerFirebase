@@ -636,6 +636,82 @@ test("a game played in the last 24 hours refuses everything, on either side", as
   assert.equal(availableAt, (await getGame("130013")).updatedAt + QUIET_GAME_MS)
 })
 
+test("a game of this account doesn't stop a merge with an account that has no games", async () => {
+  const lobby: object = { status: "waiting", startedAt: null, gameType: null }
+  const nominate: any = { type: "nominate", chancellorId: "randId3" }
+  for (const [code, overrides] of [
+    ["130021", nominating],
+    ["130022", lobby],
+  ] as [string, any][]) {
+    const [sam, other]: Player[] = await phoneAndEmail()
+    await write("", null)
+    await write("migrations/userGames", true)
+    await putGameOf(code, { 1: sam.uid }, overrides, 0)
+    await write(`actionReceipts/${code}/${sam.uid}`, { id: "a", response: {} })
+    await write(`users/${sam.uid}/settings`, { skipLongIntro: false })
+    await write(`users/${other.uid}/settings`, { skipLongIntro: true, streamerMode: true })
+    // A move is being made: the merge doesn't wait for the game's lock
+    await write(`gameLocks/${code}`, { token: "a move", expiresAt: Date.now() + 60_000 })
+    const original: any = await everything()
+
+    assert.deepEqual(await preview(sam, other), {
+      outcome: "merge",
+      sharedGames: 0,
+      thisAccount: { games: 1, unfinishedGames: 1 },
+      otherAccount: { games: 0, unfinishedGames: 0 },
+    })
+    // The other choices still need a shared game, and no unfinished one
+    for (const keep of ["this", "other"] as Keep[]) {
+      await refused(() => merge(sam, other, keep), [409, "UNFINISHED_GAME"], keep, [sam, other])
+    }
+    assert.deepEqual(await merge(sam, other, "both"), {})
+    assert.equal(await exists(other), false)
+
+    const merged: any = await everything()
+    assert.equal(merged.accountMerges[sam.uid].from === other.uid, true)
+    const expected: any = { ...original, accountMerges: merged.accountMerges }
+    expected.users = { [sam.uid]: { settings: { skipLongIntro: false, streamerMode: true } } }
+    assert.ok(same(merged, expected), "only the settings and the record of the merge are written")
+
+    await link(sam, other.email)
+    assert.deepEqual(await post("finishMerge", sam.token), { emailVerified: true })
+    const finished: any = await everything()
+    for (const node of ["ongoingGames", "playerViews", "actionReceipts", "userGames"]) {
+      assert.ok(original[node] !== undefined, `${node}: there is something to compare`)
+      const isUntouched: boolean = JSON.stringify(finished[node]) === JSON.stringify(original[node])
+      assert.ok(isUntouched, `${node}: byte for byte as it was`)
+    }
+
+    await write(`gameLocks/${code}`, null)
+    if (overrides === nominating) {
+      assert.equal((await act(code, nominate, { as: sam.uid })).status, 200, "Sam plays on")
+      assert.equal((await getGame(code)).subStatus, "election_voting")
+    }
+  }
+})
+
+test("a game of the other account still stops a merge into an account that has no games", async () => {
+  const [sam, other]: Player[] = await phoneAndEmail()
+  await putGameOf("130023", { 1: other.uid }, nominating, 1)
+  const { updatedAt } = await getGame("130023")
+  assert.deepEqual(await preview(sam, other), {
+    outcome: "unfinishedGame",
+    sharedGames: 0,
+    thisAccount: { games: 0, unfinishedGames: 0 },
+    otherAccount: { games: 1, unfinishedGames: 1 },
+    availableAt: updatedAt + QUIET_GAME_MS,
+  })
+  for (const keep of CHOICES) {
+    await refused(() => merge(sam, other, keep), [409, "UNFINISHED_GAME"], keep, [sam, other])
+  }
+
+  // Even a finished one: something of the other account then has to move
+  await write("ongoingGames/130023/updatedAt", hoursAgo(30))
+  await putGameOf("130024", { 1: sam.uid }, nominating, 1)
+  assert.equal((await preview(sam, other)).outcome, "unfinishedGame")
+  await refused(() => merge(sam, other, "both"), [409, "UNFINISHED_GAME"], "both", [sam, other])
+})
+
 test("accounts that aren't proven are refused", async (t: TestContext) => {
   silence(t)
   const [sam, other]: Player[] = await phoneAndEmail()
@@ -941,6 +1017,34 @@ test("a game the other account starts during the merge is never lost with it", a
   assert.deepEqual(await merge(sam, other, "both"), {})
   assert.equal(await exists(other), false)
   assert.deepEqual((await codesOf(sam)).sort(), [...codes].sort())
+})
+
+test("an account with no games that joins one during the merge isn't deleted", async (t: TestContext) => {
+  for (const when of ["before the write", "after it"] as const) {
+    const [sam, other]: Player[] = await phoneAndEmail()
+    // Sam's own lobby: the worst one to join, as one person can't be two of its players
+    const res: ApiResult = await api("newGame", {}, { as: sam.uid })
+    assert.equal(res.status, 201)
+    const { code } = JSON.parse(res.body)
+    const join: () => Promise<void> = async () =>
+      assert.equal((await api("joinGame", { code }, { as: other.uid })).status, 200)
+    let isJoining: boolean = true
+    aroundUpdates(t, async (_: string[], update: () => Promise<void>) => {
+      const joinsNow: boolean = isJoining
+      isJoining = false
+      if (joinsNow && when === "before the write") await join()
+      await update()
+      if (joinsNow && when === "after it") await join()
+    })
+
+    assert.deepEqual(await merge(sam, other, "both"), [409, "GAME_BUSY"], when)
+    t.mock.restoreAll()
+    assert.equal(isJoining, false)
+    assert.equal(await exists(other), true)
+    assert.equal(Object.keys((await getGame(code)).players).length, 2, "both are in the lobby")
+    assert.deepEqual(await codesOf(other), [code])
+    assert.deepEqual(await merge(sam, other, "both"), [409, "UNFINISHED_GAME"], "seen from now on")
+  }
 })
 
 test("a game started just before the choice of one account stops it", async (t: TestContext) => {
