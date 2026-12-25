@@ -174,7 +174,8 @@ The database holds two things about a game:
   player's own `hand`, `ownVote` and `peekedPolicies`.
 
 Every write to a game goes through `commitGame` (`functions/src/game-store.ts`), which rewrites all
-the views, and each player's entry in `userGames` (see below), in the same atomic write. The rules engine decides what each player may know (`viewFor`).
+the views, and each player's entry in `userGames` (see below), in the same atomic write. The rules
+engine decides what each player may know (`viewFor`).
 
 Never store a secret where a database rule lets players read.
 
