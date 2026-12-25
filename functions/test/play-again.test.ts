@@ -44,6 +44,7 @@ test("the first player to ask creates the next lobby, and the others join it", a
   const next: string = codeIn(await playAgain(code, "randId3"))
   assert.notEqual(next, code)
   const lobby: any = await getGame(next)
+  delete lobby.updatedAt // a time that any write to a game may set, not something of this lobby
   assert.deepEqual(lobby, {
     ownerId: "randId3",
     createdAt: lobby.createdAt,
