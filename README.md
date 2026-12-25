@@ -5,6 +5,13 @@ work with the frontend implemented using SvelteKit, deployed to Firebase Hosting
 
 Secret Hitler Svelte : https://github.com/touficbatache/SecretHitlerSvelte
 
+## Credits and licence
+
+This is the server of a free, open-source adaptation of [Secret Hitler](https://www.secrethitler.com),
+a board game by Goat, Wolf, & Cabbage, adapted for the screen. This project isn't affiliated with them
+or endorsed by them. Like the original game, it is licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (see `LICENSE.md`).
+
 ## Flow sheet
 
 ![flowsheet](/images/flowsheet.png)
@@ -107,6 +114,23 @@ firebase deploy --only functions --project [PROJECTNAME]
 firebase deploy --only database --project [PROJECTNAME]
 ```
 
+### Roll back
+
+If a deploy breaks the API, revert the merge on GitHub: the "Revert" button of the pull request, then
+merge the pull request it creates. The older version goes through the tests and deploys itself, the
+functions then the database rules, and `master` matches what is live again. Don't leave a deploy by
+hand as the only fix: the next merge would put the broken change back online.
+
+Before merging the revert, check two things:
+
+- **The games in progress.** A rollback only changes the code, not the database. The older version has
+  to be able to read the games that the newer one saved: if the reverted change altered how games are
+  stored, fix the problem in a new change instead of reverting. The list of players' games has its own
+  step, see [Game history](#game-history).
+- **The app.** It deploys separately. If its live version calls something that only the newer API has,
+  roll the app back first (see "Roll back" in
+  [its README](https://github.com/touficbatache/SecretHitlerSvelte#roll-back)).
+
 ### Continuous deployment: one-time setup
 
 GitHub Actions logs in to Google Cloud without a stored key (Workload Identity Federation): GitHub
@@ -156,7 +180,8 @@ echo "FIREBASE_PROJECT = $PROJECT_ID"
 
 Then, in **both** repositories on GitHub (Settings, Secrets and variables, Actions, Variables), add
 the three repository variables the last commands print. None of them is a secret. The app's
-repository also needs its production `.env` file as a secret: see its README.
+repository also needs three variables for the app's own settings, `PUBLIC_API_URL`,
+`PUBLIC_FIREBASE_CONFIG` and `PUBLIC_RECAPTCHA_SITE_KEY`: see its README.
 
 A deploy that can't log in fails with a message naming what's missing. The deploys appear under
 the `production` environment on GitHub, where an approval step can be added later (Settings,
@@ -336,10 +361,6 @@ content-type: application/json
 A policy peek also returns `"policies": "[POLICY],[POLICY],[POLICY]"`, and an investigation
 `"membership": "liberal" | "fascist"`.
 
-The routes from before `/action` (`/chooseChancellor`, `/vote`, `/presidentDiscardPolicy`,
-`/chancellorDiscardPolicy`, `/askForVeto`, `/answerVeto`, `/presidentialPower`) still work, so apps
-loaded before a deploy keep working. They will be removed.
-
 ### ==== Move on after a pause ====
 
 The game pauses between some phases: the intro (5s, or 30s for the long intro), and 5s to show the
@@ -452,7 +473,7 @@ content-type: application/json
 
 | Code | Status | Meaning |
 |---|---|---|
-| `UNAUTHENTICATED` | 401 | Not logged in, or the login or App Check token is invalid |
+| `UNAUTHENTICATED` | 401 | Not logged in, or the login token is invalid |
 | `INVALID_REQUEST` | 400 | A field is missing or has the wrong type, the game code isn't 6 digits, or the player has no nickname to create or join a game with |
 | `GAME_NOT_FOUND` | 404 | No game with this code |
 | `NOT_IN_GAME` | 403 | The player isn't in this game, or has tried too many codes of games they aren't in |
