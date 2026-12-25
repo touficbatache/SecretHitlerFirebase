@@ -25,6 +25,11 @@ interface Table {
   startedAt?: number
   settings?: Record<string, unknown>
   pendingTransition?: Record<string, unknown>
+  /**
+   * The lobby where this game's players play again. Only for them: it's a private game, so a
+   * spectator's view must never have this.
+   */
+  nextGameCode?: string
   names: Record<string, string>
   /** Secret: only for the players whose role the viewer knows. */
   pictures: Record<string, string>
@@ -70,6 +75,7 @@ function _table(game: any, players: any[]): Table {
     startedAt: game[constants.DATABASE_NODE_STARTED_AT],
     settings: game[constants.DATABASE_NODE_SETTINGS],
     pendingTransition: game[constants.DATABASE_NODE_PENDING_TRANSITION],
+    nextGameCode: game[constants.DATABASE_NODE_NEXT_GAME_CODE],
     names: byId(constants.DATABASE_NODE_NAME),
     pictures: byId(constants.DATABASE_NODE_ASSET_REFERENCE),
   }
@@ -85,6 +91,7 @@ function _tableFields(table: Table): StoredView {
     [constants.DATABASE_NODE_STARTED_AT]: table.startedAt,
     [constants.DATABASE_NODE_SETTINGS]: table.settings,
     [constants.DATABASE_NODE_PENDING_TRANSITION]: table.pendingTransition,
+    [constants.DATABASE_NODE_NEXT_GAME_CODE]: table.nextGameCode,
   }
 }
 

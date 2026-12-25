@@ -39,6 +39,10 @@ export const DATABASE_NODE_SETTINGS: string = "settings"
 export const DATABASE_NODE_STATUS: string = "status"
 export const DATABASE_NODE_SUB_STATUS: string = "subStatus"
 export const DATABASE_NODE_PENDING_TRANSITION: string = "pendingTransition"
+/** In a finished game, the code of the lobby its players made to play again (see playAgain). */
+export const DATABASE_NODE_NEXT_GAME_CODE: string = "nextGameCode"
+/** In that lobby, the code of the finished game. */
+export const DATABASE_NODE_PREVIOUS_CODE: string = "previousCode"
 
 /// Player
 export const DATABASE_NODE_NAME: string = "name"

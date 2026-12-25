@@ -274,6 +274,45 @@ test("in a lobby everyone sees the same: who is there", () => {
   assert.deepEqual(playerViews({ status: "deleted", players: [] }), {})
 })
 
+test("after a Hitler election, every stored view has the ballots and both names", () => {
+  let elections: number = 0
+  let otherEndings: number = 0
+  for (let seed: number = 1; seed <= 60; seed++) {
+    const states: GameState[] = [...randomGame(7, seed)]
+    const over: GameState = states[states.length - 1]
+    const lastVote: GameState = states[states.length - 2]
+    const views: Views = playerViews(gameOf(over, dealPictures(over.players)))
+    if (over.phase.name !== "gameOver" || over.phase.reason !== "hitlerElected") {
+      otherEndings++
+      for (const view of Object.values(views)) assert.equal(view.currentSession, undefined)
+      continue
+    }
+    elections++
+    const alive: string[] = over.players.filter((p: Player) => p.isAlive).map((p: Player) => p.id)
+    const hitler: Player = over.players.find((p: Player) => p.role === "hitler") as Player
+    for (const view of Object.values(views)) {
+      assert.equal(view.currentSession.presidentId, lastVote.session?.presidentId)
+      assert.equal(view.currentSession.chancellorId, hitler.id)
+      assert.equal(view.currentSession.hasSucceeded, true)
+      assert.deepEqual(Object.keys(view.currentSession.votes).sort(), alive.sort())
+      assert.equal(view.hand, undefined)
+    }
+  }
+  assert.ok(elections > 0 && otherEndings > 0, `${elections} elections, ${otherEndings} others`)
+})
+
+test("the code of the next game is in the views of the finished game's players", () => {
+  const states: GameState[] = [...randomGame(5, 1)]
+  const over: any = gameOf(states[states.length - 1], {})
+  for (const view of Object.values(playerViews(over))) assert.ok(!("nextGameCode" in view))
+  const views: Views = playerViews({ ...over, nextGameCode: "123456", previousCode: "654321" })
+  assert.equal(Object.keys(views).length, 5)
+  for (const view of Object.values(views)) {
+    assert.equal(view.nextGameCode, "123456")
+    assert.ok(!JSON.stringify(view).includes("654321"), "but not the game before this one")
+  }
+})
+
 test("the changes saved to a game and the game its views are made from are the same", () => {
   for (const players of [5, 8]) {
     let before: GameState | undefined
