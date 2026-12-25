@@ -2,10 +2,6 @@
   "database": {
     "rules": "database.rules.json"
   },
-  "firestore": {
-    "rules": "firestore.rules",
-    "indexes": "firestore.indexes.json"
-  },
   "functions": [
     {
       "source": "functions",
@@ -24,9 +20,6 @@
   "emulators": {
     "auth": {
       "port": 9099
-    },
-    "firestore": {
-      "port": 4001
     },
     "functions": {
       "port": 5001
