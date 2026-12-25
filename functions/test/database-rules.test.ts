@@ -157,6 +157,14 @@ test("players can't read or write action receipts", async () => {
   )
 })
 
+test("players can't read or write how many game codes anyone tried", async () => {
+  assert.equal(await request("PUT", "gameProbes/alice", "admin", { first: 1 }), 200)
+  assert.equal(await request("GET", "gameProbes/alice", "alice"), 401, "their own count")
+  assert.equal(await request("PUT", "gameProbes/alice", "alice", {}), 401, "resetting it")
+  assert.equal(await request("DELETE", "gameProbes/alice/first", "alice"), 401)
+  assert.equal(await request("PUT", "gameProbes/bob/first", "alice", 1), 401, "someone else's")
+})
+
 test("players can't read or write how many games anyone created", async () => {
   assert.equal(await request("PUT", "gameCreations/alice", "admin", { first: 1 }), 200)
   assert.equal(await request("GET", "gameCreations/alice", "alice"), 401, "their own count")

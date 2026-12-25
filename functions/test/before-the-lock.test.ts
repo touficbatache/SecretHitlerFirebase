@@ -1,7 +1,7 @@
 /**
  * Requests that one read of the game is enough to answer never take the game's lock, and never
- * wait for it: malformed codes, strangers, retries of a move that succeeded, and /advance with
- * nothing to do.
+ * wait for it: malformed codes, strangers (and how many codes they can try), retries of a move
+ * that succeeded, and /advance with nothing to do.
  */
 import * as assert from "node:assert/strict"
 import { test } from "node:test"
@@ -208,6 +208,117 @@ test("joining a lobby still waits for the lock", async () => {
   assert.ok(join.ms > 1_000, `joined after ${join.ms}ms`)
   const ids: string[] = Object.values((await getGame(code)).players).map((p: any) => p.id)
   assert.ok(ids.includes("newcomer"))
+})
+
+/** Makes it look like this player tried `count` codes of games they aren't in, a minute ago. */
+async function putProbes(uid: string, count: number): Promise<void> {
+  await write(
+    `gameProbes/${uid}`,
+    Object.fromEntries(
+      Array.from({ length: count }, (_: unknown, i: number) => [`p${i}`, Date.now() - 60_000]),
+    ),
+  )
+}
+
+const probesOf: (uid: string) => Promise<number> = async (uid: string) =>
+  Object.keys((await read(`gameProbes/${uid}`)) ?? {}).length
+
+test("the 31st code a player tries within an hour is refused, on every route alike", async () => {
+  const uid: string = "code-guesser"
+  await write(`gameProbes/${uid}`, null)
+  const noGame: string = "950097"
+  await write(`ongoingGames/${noGame}`, null)
+
+  // All routes share the limit: they all tell whether a game exists
+  const routes: string[] = ["joinGame", "advance", "syncView"]
+  for (let i: number = 0; i < 30; i++) {
+    const route: string = routes[i % routes.length]
+    const res: ApiResult = await api(route, { code: noGame }, { as: uid })
+    assert.deepEqual([res.status, res.error], [404, "GAME_NOT_FOUND"], `try ${i + 1}: ${res.body}`)
+  }
+
+  const started: string = "950014"
+  await putGame(started, nominating())
+  const waiting: string = "950015"
+  await putGame(waiting, lobby(5))
+  const full: string = "950016"
+  await putGame(full, nominating(10))
+  const joins: Set<string> = new Set()
+  const others: Set<string> = new Set()
+  for (const code of [noGame, started, waiting, full]) {
+    const join: ApiResult = await whileLocked(code, () => api("joinGame", { code }, { as: uid }))
+    assert.deepEqual([join.status, join.error], [429, "RATE_LIMITED"], join.body)
+    joins.add(join.body)
+    // Not 429: the app would keep asking, instead of leaving a game that is gone
+    for (const route of [...ROUTES.filter((route: string) => route !== "joinGame"), "syncView"]) {
+      const res: ApiResult = await whileLocked(code, () => api(route, body(code), { as: uid }))
+      assert.deepEqual([res.status, res.error], [403, "NOT_IN_GAME"], `${route}: ${res.body}`)
+      others.add(res.body)
+    }
+  }
+  assert.equal(joins.size, 1, "the answer doesn't tell which games exist")
+  assert.equal(others.size, 1)
+  assert.match([...joins][0], /Too many game codes tried/)
+  assert.equal(Object.keys((await getGame(waiting)).players).length, 5, "nobody joined")
+  assert.equal(await probesOf(uid), 30, "refused requests don't extend the limit")
+
+  await write("gameProbes/newcomer", null)
+  const other: ApiResult = await api("joinGame", { code: waiting }, { as: "newcomer" })
+  assert.equal(other.status, 200, `other accounts aren't limited: ${other.body}`)
+})
+
+test("a player who tried too many codes still plays, and gets back into, their own game", async () => {
+  const uid: string = "limited-player"
+  const code: string = "950017"
+  await putGame(
+    code,
+    game(
+      {
+        status: "election",
+        subStatus: "election_presidentChoosingChancellor",
+        currentSession: { presidentId: uid },
+        policies: { drawPile: "liberal,liberal,liberal", board: { liberal: 0, fascist: 0 } },
+      },
+      7,
+      { 1: { id: uid } },
+    ),
+  )
+  await putProbes(uid, 30)
+  assert.equal((await api("joinGame", { code: "950097" }, { as: uid })).error, "RATE_LIMITED")
+
+  const rejoin: ApiResult = await api("joinGame", { code }, { as: uid })
+  assert.deepEqual([rejoin.status, rejoin.error], [409, "ALREADY_IN_GAME"], rejoin.body)
+  assert.equal((await api("syncView", { code }, { as: uid })).status, 200)
+  assert.equal((await api("advance", { code }, { as: uid })).status, 200)
+  const move: ApiResult = await act(
+    code,
+    { type: "nominate", chancellorId: "randId3" },
+    { as: uid },
+  )
+  assert.equal(move.status, 200, move.body)
+})
+
+test("only requests on games the player isn't in count, and an hour later they no longer do", async () => {
+  const uid: string = "patient-player"
+  const code: string = "950018"
+  await putGame(code, lobby(5))
+  await putProbes(uid, 29)
+
+  // Joining a lobby counts too: it tells that the game exists
+  assert.equal((await api("joinGame", { code }, { as: uid })).status, 200)
+  assert.equal(await probesOf(uid), 30)
+  for (const route of ["joinGame", "syncView", "advance"]) {
+    await api(route, { code }, { as: uid })
+  }
+  assert.equal(await probesOf(uid), 30, "their own game never counts")
+
+  const next: string = "950019"
+  await putGame(next, lobby(5))
+  assert.equal((await api("joinGame", { code: next }, { as: uid })).error, "RATE_LIMITED")
+  await write(`gameProbes/${uid}/p0`, Date.now() - 60 * 60 * 1000 - 1000)
+  const join: ApiResult = await api("joinGame", { code: next }, { as: uid })
+  assert.equal(join.status, 200, join.body)
+  assert.equal(await probesOf(uid), 30, "the old one is forgotten")
 })
 
 test("a retried move is answered without the lock", async () => {

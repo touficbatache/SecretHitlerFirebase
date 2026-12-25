@@ -33,7 +33,7 @@ export type ErrorCode =
   | "GAME_FULL"
   | "GAME_STARTED"
   | "NOT_ENOUGH_PLAYERS"
-  /** Too many games created from this account in the last hour. */
+  /** Too many games created, or games to join tried, from this account in the last hour. */
   | "RATE_LIMITED"
   | "INTERNAL"
 
@@ -76,6 +76,9 @@ const MESSAGES: Record<ErrorCode, string> = {
   RATE_LIMITED: "Too many games created, try again later",
   INTERNAL: "Something went wrong",
 }
+
+/** RATE_LIMITED on /joinGame. The app shows it as it is. */
+export const TOO_MANY_JOINS_MESSAGE: string = "Too many game codes tried, try again later"
 
 export function sendError(res: Response, code: ErrorCode, message: string = MESSAGES[code]): void {
   res.status(STATUS[code]).send({ error: { code, message } })

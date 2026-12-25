@@ -8,19 +8,25 @@ import * as constants from "./constants"
 const MAX_CODE_ATTEMPTS: number = 10
 
 /**
- * When each player created their last games, to limit how many they create (see
- * recordGameCreation). The database rules grant clients no access to this node.
+ * When each player created their last games, and last tried the code of a game they aren't in, to
+ * limit both (see recordUse). The database rules grant clients no access to these nodes.
  */
 const GAME_CREATIONS_NODE: string = "gameCreations"
+const GAME_PROBES_NODE: string = "gameProbes"
 
 /** How many games one account can create per GAME_CREATION_WINDOW_MS. */
 export const MAX_GAME_CREATIONS: number = 10
 
 export const GAME_CREATION_WINDOW_MS: number = 60 * 60 * 1000
 
-/** A game code: 6 digits from 1 to 9. */
+/** How many times one account can try the code of a game it isn't in, per GAME_PROBE_WINDOW_MS. */
+const MAX_GAME_PROBES: number = 30
+
+const GAME_PROBE_WINDOW_MS: number = 60 * 60 * 1000
+
+/** A game code: 6 digits. Always a string: as a number it would lose the 0s it starts with. */
 export function randomGameCode(): string {
-  return Array.from({ length: 6 }, () => randomInt(1, 10)).join("")
+  return Array.from({ length: 6 }, () => randomInt(0, 10)).join("")
 }
 
 /**
@@ -64,29 +70,51 @@ export async function claimGameCode(
  * created MAX_GAME_CREATIONS games in the last GAME_CREATION_WINDOW_MS.
  */
 export async function recordGameCreation(userId: string): Promise<boolean> {
+  return recordUse(GAME_CREATIONS_NODE, userId, MAX_GAME_CREATIONS, GAME_CREATION_WINDOW_MS)
+}
+
+/**
+ * Counts a request from this player on a game they aren't in, whether or not it exists: without
+ * a limit, trying codes one after the other finds private games. Returns false, counting nothing,
+ * if they already sent MAX_GAME_PROBES of them in the last GAME_PROBE_WINDOW_MS.
+ */
+export async function recordGameProbe(userId: string): Promise<boolean> {
+  return recordUse(GAME_PROBES_NODE, userId, MAX_GAME_PROBES, GAME_PROBE_WINDOW_MS)
+}
+
+/**
+ * Counts one use of something limited per account, in `node`. Returns false, counting nothing,
+ * if this player already used it `max` times in the last `windowMs`.
+ */
+async function recordUse(
+  node: string,
+  userId: string,
+  max: number,
+  windowMs: number,
+): Promise<boolean> {
   const id: string = randomUUID()
   const result: { committed: boolean; snapshot: admin.database.DataSnapshot } = await admin
     .database()
-    .ref(GAME_CREATIONS_NODE)
+    .ref(node)
     .child(userId)
     .transaction((current: Record<string, number> | null) => {
       const now: number = Date.now()
       const recent: Record<string, number> = Object.fromEntries(
         Object.entries(current ?? {}).filter(
-          ([, createdAt]: [string, number]) => createdAt > now - GAME_CREATION_WINDOW_MS,
+          ([, usedAt]: [string, number]) => usedAt > now - windowMs,
         ),
       )
       // `current` may not be the server's value: nothing is cached yet, or it holds the
-      // unconfirmed creations of this player's other requests in this instance. So never abort
+      // unconfirmed uses of this player's other requests in this instance. So never abort
       // (return undefined) here, and never decide from what this function saw. Any returned
       // value is checked by the server, which reruns this with the real value if `current`
       // was wrong.
-      if (Object.keys(recent).length >= MAX_GAME_CREATIONS) {
+      if (Object.keys(recent).length >= max) {
         return recent
       }
       return { ...recent, [id]: now }
     })
 
-  // The list the server stored: the creation counts if it's in it
+  // The list the server stored: the use counts if it's in it
   return result.committed && result.snapshot.child(id).exists()
 }
