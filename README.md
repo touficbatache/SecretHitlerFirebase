@@ -510,6 +510,9 @@ content-type: application/json
   it. The answer also has `availableAt`, the time in ms when the last of these games will have been
   left alone for that long.
 
+If the other account has no games, the outcome is `merge` even if this account is in an unfinished
+game, which `unfinishedGames` still counts: that game doesn't change, and can go on meanwhile.
+
 **2. The merge**
 
 `POST /mergeAccounts/`

@@ -83,7 +83,7 @@ interface AccountGames {
   ongoingKeys: string[]
   /** The keys of the lobbies that never started. Nothing was played in them. */
   lobbyKeys: string[]
-  /** For each game that stops a merge, when it won't any more if nobody touches it. */
+  /** For each game still being played, when it won't count as such if nobody touches it. */
   blockedUntil: number[]
 }
 
@@ -110,7 +110,7 @@ export async function previewMerge(req: Request, res: Response): Promise<void> {
 
     const [games, otherGames] = await _gamesOfBoth(account.uid, other.uid)
     const sharedGames: number = _sharedKeys(games, otherGames).length
-    const blockedUntil: number[] = [...games.blockedUntil, ...otherGames.blockedUntil]
+    const blockedUntil: number[] = _blockingGames(games, otherGames, "both")
     handleSuccess(res, {
       outcome:
         blockedUntil.length > 0 ? "unfinishedGame" : sharedGames > 0 ? "sharedGame" : "merge",
@@ -271,7 +271,7 @@ async function _merge(
   // An earlier request with the opposite choice may still delete the account to keep
   if (isKeptOneLeaving) throw new Refusal("GAME_BUSY")
 
-  const [games, otherGames] = await _finishedGamesOfBoth(uid, otherUid)
+  const [games, otherGames] = await _finishedGamesOfBoth(uid, otherUid, keep)
   const isShared: boolean = _sharedKeys(games, otherGames).length > 0
 
   if (keep === "both") {
@@ -293,7 +293,7 @@ async function _merge(
     await _ref(`${constants.DATABASE_NODE_ACCOUNT_MERGES}/${uid}`).set(_record(other, keep))
   }
   // Again, as late as possible: either account may have started a game in the meantime
-  await _finishedGamesOfBoth(uid, otherUid)
+  await _finishedGamesOfBoth(uid, otherUid, keep)
   await _deleteAccount(locks, keep === "this" ? otherUid : uid)
 }
 
@@ -543,16 +543,25 @@ async function _gamesOfBoth(uid: string, otherUid: string): Promise<[AccountGame
   return Promise.all([_gamesOf(uid), _gamesOf(otherUid)])
 }
 
-/** The same, refusing if one of the games is still being played. */
+/** The same, refusing if a game that is still being played stops this choice. */
 async function _finishedGamesOfBoth(
   uid: string,
   otherUid: string,
+  keep: Keep,
 ): Promise<[AccountGames, AccountGames]> {
-  const both: [AccountGames, AccountGames] = await _gamesOfBoth(uid, otherUid)
-  if (both.some((games: AccountGames) => games.blockedUntil.length > 0)) {
-    throw new Refusal("UNFINISHED_GAME")
-  }
-  return both
+  const [games, otherGames] = await _gamesOfBoth(uid, otherUid)
+  if (_blockingGames(games, otherGames, keep).length > 0) throw new Refusal("UNFINISHED_GAME")
+  return [games, otherGames]
+}
+
+/**
+ * For each game that stops this choice, when it won't any more. If the other account has no games,
+ * none does: "both" then moves no game, and leaves those of this account as they are. A player in
+ * the middle of a game can then add an email, which the app first gives to a new account.
+ */
+function _blockingGames(games: AccountGames, otherGames: AccountGames, keep: Keep): number[] {
+  if (keep === "both" && otherGames.keys.length === 0) return []
+  return [...games.blockedUntil, ...otherGames.blockedUntil]
 }
 
 async function _gamesOf(uid: string): Promise<AccountGames> {
@@ -598,7 +607,7 @@ function _codeOf(key: string): string {
   return key.slice(key.lastIndexOf("-") + 1)
 }
 
-/** Until when this game stops a merge. Undefined if it's over, or if nobody plays it any more. */
+/** Until when this game counts as played. Undefined if it's over, or if nobody plays it any more. */
 function _blockedUntil(game: any): number | undefined {
   const updatedAt: unknown = game?.[constants.DATABASE_NODE_UPDATED_AT]
   if (
