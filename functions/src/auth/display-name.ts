@@ -43,8 +43,8 @@ export const NAME_REQUIRED_MESSAGE: string = "Choose a nickname first"
 
 /**
  * Loads the player's name into `res.locals.name`, for the routes that store it in a game:
- * newGame and joinGame. It stays undefined if the player has no usable name, and those routes
- * then answer INVALID_REQUEST.
+ * newGame, joinGame and playAgain. It stays undefined if the player has no usable name, and those
+ * routes then answer INVALID_REQUEST.
  *
  * The name is read from the player's account, not from the ID token: the token keeps the name it
  * was issued with for up to an hour, so it can be missing or out of date after a rename. Reading

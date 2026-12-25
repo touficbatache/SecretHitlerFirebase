@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 
 import { GameState, Policy, PlayerInfo, PlayerView, viewFor } from "../../src/engine"
 
-import { elect, enact, game, must, play } from "./helpers"
+import { elect, enact, game, must, play, voteAll } from "./helpers"
 
 const knownRoles: (view: PlayerView) => Record<string, string> = (view: PlayerView) =>
   Object.fromEntries(
@@ -178,5 +178,81 @@ describe("votes", () => {
     const done: GameState = elect(game({ president: "p1" }), "p4", true)
     assert.equal(Object.keys(viewFor(done, "p3").session?.votes ?? {}).length, 7)
     assert.equal(viewFor(done, "p3").ownVote, undefined, "it's among the votes now")
+  })
+
+  test("shown to everyone when the last vote ends the game by electing Hitler", () => {
+    const lastVote: GameState = play(
+      game({ players: 7, president: "p1", board: { liberal: 0, fascist: 3 } }),
+      { type: "nominate", by: "p1", chancellorId: "p0" },
+      { type: "vote", by: "p4", ja: false },
+      ...["p0", "p1", "p2", "p3", "p5"].map((by: string) => ({
+        type: "vote" as const,
+        by,
+        ja: true,
+      })),
+    )
+    assert.equal(viewFor(lastVote, "p3").session?.votes, undefined, "not before the last vote")
+
+    const over: GameState = must(lastVote, { type: "vote", by: "p6", ja: false })
+    assert.deepEqual(over.phase, { name: "gameOver", winner: "fascist", reason: "hitlerElected" })
+    for (const id of ["p0", "p1", "p4", "p6", "spectator"]) {
+      assert.deepEqual(viewFor(over, id).session, {
+        presidentId: "p1",
+        chancellorId: "p0",
+        isSpecialElection: false,
+        voted: ["p4", "p0", "p1", "p2", "p3", "p5", "p6"],
+        votes: { p0: true, p1: true, p2: true, p3: true, p4: false, p5: true, p6: false },
+        passed: true,
+      })
+    }
+  })
+
+  test("no government shows after any other ending", () => {
+    const fascistPolicy: GameState = enact(
+      game({
+        president: "p1",
+        board: { liberal: 0, fascist: 5 },
+        drawPile: Array<Policy>(5).fill("fascist"),
+      }),
+      "p4",
+      "fascist",
+    )
+    const hitlerExecuted: GameState = must(
+      enact(
+        game({
+          president: "p1",
+          board: { liberal: 0, fascist: 3 },
+          drawPile: Array<Policy>(8).fill("fascist"),
+        }),
+        "p4",
+        "fascist",
+      ),
+      { type: "usePower", by: "p1", targetId: "p0" },
+    )
+    // The third failed government: the policy on top of the pile is the last one
+    const chaos: GameState = must(
+      voteAll(
+        must(
+          game({
+            president: "p1",
+            board: { liberal: 4, fascist: 3 },
+            drawPile: Array<Policy>(5).fill("liberal"),
+            electionTracker: 2,
+          }),
+          { type: "nominate", by: "p1", chancellorId: "p4" },
+        ),
+        false,
+      ),
+      { type: "continue" },
+    )
+    const endings: [GameState, string][] = [
+      [fascistPolicy, "fascistPolicies"],
+      [hitlerExecuted, "hitlerExecuted"],
+      [chaos, "liberalPolicies"],
+    ]
+    for (const [state, reason] of endings) {
+      assert.ok(state.phase.name === "gameOver" && state.phase.reason === reason, reason)
+      assert.equal(viewFor(state, "p3").session, undefined, reason)
+    }
   })
 })
