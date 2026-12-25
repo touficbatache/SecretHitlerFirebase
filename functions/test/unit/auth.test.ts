@@ -158,7 +158,11 @@ test("in dev mode, X-Dev-Uid is the player's id and name, and no header is a sim
   assert.deepEqual(asPlayer.res.locals, { uid: "randId3", name: "randId3" })
   const named: { res: FakeResponse; passed: boolean } = await loadName(asPlayer.res.locals)
   assert.ok(named.passed)
-  assert.deepEqual(named.res.locals, { uid: "randId3", name: "randId3" })
+  assert.deepEqual(named.res.locals, {
+    uid: "randId3",
+    name: "randId3",
+    hasVerifiedEmail: true,
+  })
 
   const simulated: { res: FakeResponse; passed: boolean } = await authenticate({})
   assert.ok(simulated.passed)
@@ -177,8 +181,23 @@ test("the name comes from the player's account, cleaned", async () => {
   // What the login check leaves: a name in the token is not even kept
   const { res, passed } = await loadName({ uid: "user-1" })
   assert.ok(passed)
-  assert.deepEqual(res.locals, { uid: "user-1", name: "new name" })
+  assert.deepEqual(res.locals, { uid: "user-1", name: "new name", hasVerifiedEmail: false })
   assert.deepEqual(lookups, ["user-1"])
+})
+
+test("whether the player has a verified email comes from their account too", async () => {
+  const cases: [object, boolean][] = [
+    [{ emailVerified: false }, false],
+    [{ email: "sam@example.com", emailVerified: false }, false],
+    [{ email: "sam@example.com", emailVerified: true }, true],
+  ]
+  for (const [email, expected] of cases) {
+    stubAuth({
+      getUser: async (uid: string) => ({ uid, displayName: "sam", ...email, providerData: [] }),
+    })
+    const { res } = await loadName({ uid: "user-1" })
+    assert.equal(res.locals.hasVerifiedEmail, expected, JSON.stringify(email))
+  }
 })
 
 test("a player without a usable name goes on without one, for the route to refuse", async () => {

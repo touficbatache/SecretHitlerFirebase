@@ -35,6 +35,8 @@ export type ErrorCode =
   | "NOT_ENOUGH_PLAYERS"
   /** Too many games created, or games to join tried, from this account in the last hour. */
   | "RATE_LIMITED"
+  /** Creating or joining a game needs a verified email on the account. */
+  | "EMAIL_REQUIRED"
   /** What proves that the player holds the account to merge is missing, too old or not valid. */
   | "OTHER_ACCOUNT_UNPROVEN"
   /** Merging accounts needs a sign-in from the last few minutes. */
@@ -64,6 +66,7 @@ const STATUS: Record<ErrorCode, number> = {
   GAME_STARTED: 409,
   NOT_ENOUGH_PLAYERS: 422,
   RATE_LIMITED: 429,
+  EMAIL_REQUIRED: 403,
   OTHER_ACCOUNT_UNPROVEN: 403,
   RECENT_SIGN_IN_REQUIRED: 403,
   PHONE_REQUIRED: 403,
@@ -89,6 +92,8 @@ const MESSAGES: Record<ErrorCode, string> = {
   GAME_STARTED: "The game has already started",
   NOT_ENOUGH_PLAYERS: "Not enough players",
   RATE_LIMITED: "Too many games created, try again later",
+  // Only an app opened before it had the email screens shows this
+  EMAIL_REQUIRED: "Add and verify your email first. Reload the app, then open the home page",
   OTHER_ACCOUNT_UNPROVEN: "Sign in to the other account again",
   RECENT_SIGN_IN_REQUIRED: "Sign in again first",
   PHONE_REQUIRED: "This account has no phone number",

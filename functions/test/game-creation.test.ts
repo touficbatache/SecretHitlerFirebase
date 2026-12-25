@@ -40,13 +40,22 @@ afterEach(() => {
   delete (admin as any).auth
 })
 
-/** Replaces Firebase Auth: every account has this display name. Returns the ids looked up. */
-function stubAccounts(displayName: unknown): string[] {
+/**
+ * Replaces Firebase Auth: every account has this display name, and this email, a verified one
+ * unless told otherwise. Returns the ids looked up.
+ */
+function stubAccounts(
+  displayName: unknown,
+  email: { email?: string; emailVerified: boolean } = {
+    email: "player@example.com",
+    emailVerified: true,
+  },
+): string[] {
   const lookups: string[] = []
   const auth: object = {
     getUser: async (uid: string) => {
       lookups.push(uid)
-      return { uid, displayName, providerData: [] }
+      return { uid, displayName, ...email, providerData: [] }
     },
   }
   Object.defineProperty(admin, "auth", { configurable: true, value: () => auth })
@@ -331,6 +340,46 @@ test("playing again needs a name too, as it creates a game", async () => {
   assert.equal(res.status, 400, JSON.stringify(res.body))
   assert.equal(res.body.error.code, "INVALID_REQUEST")
   assert.equal(await read("gameCreations/randId1"), null)
+})
+
+test("a player without a verified email can't create a game: EMAIL_REQUIRED, and nothing is counted", async () => {
+  const uid: string = "account-no-email"
+  const finished: Record<string, unknown> = game({ status: "gameEnded" }, 5)
+  await write(`gameCreations/${uid}`, null)
+  await write("gameCreations/randId1", null)
+  for (const email of [
+    { emailVerified: false },
+    { email: "sam@example.com", emailVerified: false },
+  ]) {
+    stubAccounts("sam", email)
+    for (const res of [
+      await call(newGame, uid),
+      await call(playAgain, "randId1", { gameCode: "950051", gameData: finished }),
+    ]) {
+      assert.equal(res.status, 403, JSON.stringify(res.body))
+      assert.equal(res.body.error.code, "EMAIL_REQUIRED")
+    }
+  }
+  assert.equal(await read(`gameCreations/${uid}`), null)
+  assert.equal(await read("gameCreations/randId1"), null)
+})
+
+test("a player without a verified email can't join a game, but gets back into their own", async () => {
+  await putGame("950052", lobby("randId0"))
+  const before: any = await getGame("950052")
+  const join: (uid: string) => Promise<HandlerResult> = (uid: string) =>
+    call(joinGame, uid, {
+      gameCode: "950052",
+      gameData: { ...before, players: [{ id: "randId0", name: "randId0" }] },
+    })
+
+  stubAccounts("sam", { email: "sam@example.com", emailVerified: false })
+  const refused: HandlerResult = await join("account-no-email")
+  assert.equal(refused.status, 403, JSON.stringify(refused.body))
+  assert.equal(refused.body.error.code, "EMAIL_REQUIRED")
+  assert.deepEqual(await getGame("950052"), before, "the game is untouched")
+
+  assert.equal((await join("randId0")).body.error.code, "ALREADY_IN_GAME")
 })
 
 test("the 11th game an account creates within an hour is refused with RATE_LIMITED", async () => {
