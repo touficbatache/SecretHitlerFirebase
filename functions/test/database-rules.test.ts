@@ -345,3 +345,24 @@ test("settings can't carry a priority", async () => {
   assert.equal(await request("PUT", `${account}/.priority`, "erin", PRIORITY), 401)
   assert.deepEqual(await stored(account), { settings: { streamerMode: false } })
 })
+
+test("clients can't read or write the record of a merge, not even their own", async () => {
+  const record: object = { from: "bob", keep: "both", emailHash: "x", emailVerified: true }
+  assert.equal(await request("PUT", "accountMerges/alice", "admin", record), 200)
+  for (const uid of ["alice", "bob", null]) {
+    assert.equal(await request("GET", "accountMerges/alice", uid), 401)
+    assert.equal(await request("GET", "accountMerges", uid), 401)
+    assert.equal(await request("PUT", "accountMerges/alice", uid, record), 401)
+    assert.equal(await request("PUT", "accountMerges/bob", uid, record), 401)
+    assert.equal(await request("DELETE", "accountMerges/alice", uid), 401)
+  }
+  assert.deepEqual(await stored("accountMerges"), { alice: record })
+
+  assert.equal(await request("PUT", "accountDeletions/alice", "admin", 1), 200)
+  for (const uid of ["alice", null]) {
+    assert.equal(await request("GET", "accountDeletions/alice", uid), 401)
+    assert.equal(await request("PUT", "accountDeletions/alice", uid, 2), 401)
+    assert.equal(await request("DELETE", "accountDeletions/alice", uid), 401)
+  }
+  assert.deepEqual(await stored("accountDeletions"), { alice: 1 })
+})

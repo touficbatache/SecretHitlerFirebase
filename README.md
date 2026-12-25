@@ -83,9 +83,10 @@ database and the engine. From `functions/`:
 npm run test:engine
 ```
 
-The other tests play games through the API against the Firebase emulators (functions and database), in
-dev mode. They cover the game rules, concurrent requests, phase timing, lobbies and the database
-security rules. From `functions/`:
+The other tests play games through the API against the Firebase emulators (functions, database and
+auth), in dev mode. They cover the game rules, concurrent requests, phase timing, lobbies, the
+database security rules and merging accounts, which uses real accounts of the auth emulator. From
+`functions/`:
 
 ```shell
 npm test
@@ -240,6 +241,18 @@ plays.
 A game that a request is working on is skipped, and so is a game without `updatedAt`. To bring a
 game back by hand, copy it from the archive to `ongoingGames/[GAMECODE]` if that code is still free,
 set its `updatedAt` to now, then have one of its players join it with its code.
+
+### Merged accounts
+
+`accountMerges/[UID]` remembers the last account merged into this one: its id (`from`), the player's
+choice (`keep`), whether its email was verified, a hash of that email, and when. It lets a merge that
+stopped halfway be finished (see [Merge two accounts](#-merge-two-accounts-)). Only the API can read
+it. `/finishMerge` removes it.
+
+`accountDeletions/[UID]` is the time when a merge asked Firebase Auth to delete that account. It goes
+once that's done. Until then, and for 10 minutes at most (`DELETION_MAX_MS`), no merge can delete the
+other account in favour of this one: a slow deletion could otherwise leave the player with none. Only
+the API can read it.
 
 ## API description
 
@@ -454,6 +467,87 @@ content-type: application/json
 A game that isn't over gets `WRONG_PHASE`. Creating the lobby needs a nickname and counts as a
 game creation, like `/newGame`. Getting the code of one that exists doesn't.
 
+### ==== Merge two accounts ====
+
+For a player with two accounts: the one signed in to the app, which has a phone number, and another
+one that already has the email they want to add. The code is in `functions/src/account-merge.ts`.
+
+Both accounts must be proven: the `Authorization` header has the ID token of the first one as usual,
+and `otherToken` is an ID token of the other one, signed in with its password or with Google. Both
+sign-ins must be less than 10 minutes old. These routes check the tokens in dev mode too, so
+`X-Dev-Uid` doesn't work on them.
+
+**1. What would happen**
+
+`POST /previewMerge/`
+
+```json
+{
+  "otherToken": "[ID TOKEN OF THE OTHER ACCOUNT]"
+}
+```
+
+```http request
+HTTP/1.1 200 OK
+content-type: application/json
+
+{
+  "outcome": "merge" | "sharedGame" | "unfinishedGame",
+  "sharedGames": 0,
+  "thisAccount": { "games": 12, "unfinishedGames": 0 },
+  "otherAccount": { "games": 3, "unfinishedGames": 0 }
+}
+```
+
+- `merge`: the accounts can be put together.
+- `sharedGame`: both were in the same game, and one person can't be two players. The player can only
+  choose which account to keep.
+- `unfinishedGame`: one of them is in a game, or a lobby, that changed in the last 24 hours. Nothing is
+  possible until it's over. An unfinished game that nobody has touched for 24 hours
+  (`QUIET_GAME_MS`) counts as finished here, but it isn't changed: its players can still go on with
+  it. The answer also has `availableAt`, the time in ms when the last of these games will have been
+  left alone for that long.
+
+**2. The merge**
+
+`POST /mergeAccounts/`
+
+```json
+{
+  "otherToken": "[ID TOKEN OF THE OTHER ACCOUNT]",
+  "keep": "both"
+}
+```
+
+The response is `{}`. `keep` is one of:
+
+- `both`: in the other account's games, archived ones included, its id becomes this account's. Its
+  settings fill those that this account hasn't set. Then the other account is deleted. It gets
+  `SHARED_GAME` if both were in the same game. A lobby that never started doesn't count: if both are
+  in one that nobody has touched for 24 hours, it's closed for everyone in it.
+- `this` or `other`: deletes the other account, or this one, with its history and settings. The games
+  themselves don't change. Only possible with a shared game (`INVALID_REQUEST` without one).
+
+If the request fails or its answer is lost, sending the same one again finishes the merge. The games
+are always saved before an account is deleted. If a deletion failed or is slow, a request that would
+delete the opposite account gets `GAME_BUSY` for up to 10 minutes. After `other`, the account that
+sent the request is gone, so a second one gets `UNAUTHENTICATED`: the player signs in to the account
+they kept.
+
+**3. The email**
+
+The app then adds the email to this account, and calls:
+
+`POST /finishMerge/`
+
+```
+NO BODY
+```
+
+The response is `{ "emailVerified": [BOOLEAN] }`. If it's the email of an account merged in the last
+24 hours, and it was verified there, it's verified here too. Otherwise nothing changes, and the app
+sends the usual verification email. It can be called after any change of email.
+
 ### ==== GAME END ====
 
 Game will end automatically and a team will win depending on one of these conditions:
@@ -489,7 +583,7 @@ content-type: application/json
 | `NOT_YOUR_TURN` | 403 | Another player has to act now |
 | `WRONG_PHASE` | 409 | The game has moved on, or hasn't started: the move was meant for another phase. For `/playAgain`, the game isn't over |
 | `PAUSED` | 409 | A result is showing: moves resume when the pause is over |
-| `GAME_BUSY` | 409 | Another request on this game took more than 15 seconds, or this one ran out of time before saving. The move was not played: retrying is safe |
+| `GAME_BUSY` | 409 | Another request on this game took more than 15 seconds, or this one ran out of time before saving. The move was not played: retrying is safe. For a merge: one of the accounts or games is in use, and the same request can be sent again |
 | `ALREADY_IN_GAME` | 409 | The player already joined this game |
 | `GAME_FULL` | 409 | The game has 10 players |
 | `GAME_STARTED` | 409 | The game has already started |
@@ -497,4 +591,9 @@ content-type: application/json
 | `INVALID_ACTION` | 422 | This move isn't possible, like discarding a policy that isn't in hand |
 | `NOT_ENOUGH_PLAYERS` | 422 | A game needs at least 5 players |
 | `RATE_LIMITED` | 429 | This account created 10 games, or tried 30 codes of games it isn't in, in the last hour. It can go on when the oldest is an hour old |
+| `OTHER_ACCOUNT_UNPROVEN` | 403 | For a merge: the other account's token is missing, not valid, too old or from a sign-in by phone, or that account no longer exists. Not a 401, which is about the account that sends the request |
+| `RECENT_SIGN_IN_REQUIRED` | 403 | For a merge: the player signed in to this account more than 10 minutes ago |
+| `PHONE_REQUIRED` | 403 | For a merge: this account has no phone number |
+| `UNFINISHED_GAME` | 409 | For a merge: one of the accounts is in a game that is still being played |
+| `SHARED_GAME` | 409 | For a merge: both accounts were in the same game, so they can't be put together |
 | `INTERNAL` | 500 | Something went wrong. The details are only in the function logs |

@@ -35,6 +35,16 @@ export type ErrorCode =
   | "NOT_ENOUGH_PLAYERS"
   /** Too many games created, or games to join tried, from this account in the last hour. */
   | "RATE_LIMITED"
+  /** What proves that the player holds the account to merge is missing, too old or not valid. */
+  | "OTHER_ACCOUNT_UNPROVEN"
+  /** Merging accounts needs a sign-in from the last few minutes. */
+  | "RECENT_SIGN_IN_REQUIRED"
+  /** Only an account with a phone number can absorb another one. */
+  | "PHONE_REQUIRED"
+  /** One of the accounts to merge is in a game that is still being played. */
+  | "UNFINISHED_GAME"
+  /** The accounts to merge were in the same game: one person can't be two players. */
+  | "SHARED_GAME"
   | "INTERNAL"
 
 const STATUS: Record<ErrorCode, number> = {
@@ -54,6 +64,11 @@ const STATUS: Record<ErrorCode, number> = {
   GAME_STARTED: 409,
   NOT_ENOUGH_PLAYERS: 422,
   RATE_LIMITED: 429,
+  OTHER_ACCOUNT_UNPROVEN: 403,
+  RECENT_SIGN_IN_REQUIRED: 403,
+  PHONE_REQUIRED: 403,
+  UNFINISHED_GAME: 409,
+  SHARED_GAME: 409,
   INTERNAL: 500,
 }
 
@@ -74,6 +89,11 @@ const MESSAGES: Record<ErrorCode, string> = {
   GAME_STARTED: "The game has already started",
   NOT_ENOUGH_PLAYERS: "Not enough players",
   RATE_LIMITED: "Too many games created, try again later",
+  OTHER_ACCOUNT_UNPROVEN: "Sign in to the other account again",
+  RECENT_SIGN_IN_REQUIRED: "Sign in again first",
+  PHONE_REQUIRED: "This account has no phone number",
+  UNFINISHED_GAME: "One of the accounts is in an unfinished game",
+  SHARED_GAME: "Both accounts were in the same game",
   INTERNAL: "Something went wrong",
 }
 

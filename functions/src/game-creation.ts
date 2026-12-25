@@ -11,8 +11,8 @@ const MAX_CODE_ATTEMPTS: number = 10
  * When each player created their last games, and last tried the code of a game they aren't in, to
  * limit both (see recordUse). The database rules grant clients no access to these nodes.
  */
-const GAME_CREATIONS_NODE: string = "gameCreations"
-const GAME_PROBES_NODE: string = "gameProbes"
+export const GAME_CREATIONS_NODE: string = "gameCreations"
+export const GAME_PROBES_NODE: string = "gameProbes"
 
 /** How many games one account can create per GAME_CREATION_WINDOW_MS. */
 export const MAX_GAME_CREATIONS: number = 10

@@ -83,7 +83,7 @@ async function _removeIfOld(gameCode: string, lastChange: number): Promise<void>
     if (typeof updatedAt !== "number" || updatedAt > lastChange) return
 
     const context: GameLockContext = { gameCode, ...lock }
-    if (_neverStarted(snapshot.val())) {
+    if (neverStarted(snapshot.val())) {
       await closeLobby(context, gameCode, decodeGameData(snapshot.val()))
     } else {
       await archiveGame(context, gameCode, snapshot)
@@ -94,7 +94,7 @@ async function _removeIfOld(gameCode: string, lastChange: number): Promise<void>
 }
 
 /** Whether there is nothing to keep. A game in an unknown state isn't one: it gets archived. */
-function _neverStarted(game: any): boolean {
+export function neverStarted(game: any): boolean {
   const lobby: string[] = [
     ChamberStatus[ChamberStatus.waiting],
     // Its owner closed it, and the request ended before removing it (see closeLobby)
