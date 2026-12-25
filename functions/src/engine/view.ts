@@ -59,6 +59,10 @@ export interface PlayerView {
   termLimits: { presidentId?: string; chancellorId?: string }
   drawPileCount: number
   discardPileCount: number
+  /**
+   * The current government. Undefined once the game is over, unless it ended by electing Hitler:
+   * then it's that last government, so that everyone sees how the final vote went.
+   */
   session: PublicSession | undefined
   history: PublicHistoryEntry[]
   /** The viewer's own ballot, while the vote is on. */
@@ -86,6 +90,8 @@ export function viewFor(state: GameState, viewerId: string): PlayerView {
       .filter((s: Session) => s.presidentId === viewerId && s.investigatedId !== undefined)
       .map((s: Session) => s.investigatedId as string),
   )
+
+  const shownSession: Session | undefined = state.session ?? electedHitler(state)
 
   const players: PlayerInfo[] = state.players.map((player: Player) => {
     const info: PlayerInfo = {
@@ -116,7 +122,7 @@ export function viewFor(state: GameState, viewerId: string): PlayerView {
     drawPileCount: state.drawPile.length,
     discardPileCount: state.discardPile.liberal + state.discardPile.fascist,
     session:
-      state.session === undefined ? undefined : publicSession(state.session, isVoteOpen(state)),
+      shownSession === undefined ? undefined : publicSession(shownSession, isVoteOpen(state)),
     history: state.history.map((entry: HistoryEntry) =>
       "chaos" in entry ? { ...entry } : publicSession(entry, false),
     ),
@@ -152,6 +158,16 @@ function knowsRole(state: GameState, viewer: Player, player: Player): boolean {
 
 function isVoteOpen(state: GameState): boolean {
   return state.phase.name === "voting"
+}
+
+/**
+ * The government that ended the game by electing Hitler. The last vote ends the game at once, so
+ * its ballots were never shown before. Every other ending comes after its votes were revealed.
+ */
+function electedHitler(state: GameState): Session | undefined {
+  if (state.phase.name !== "gameOver" || state.phase.reason !== "hitlerElected") return undefined
+  const last: HistoryEntry | undefined = state.history[state.history.length - 1]
+  return last === undefined || "chaos" in last ? undefined : last
 }
 
 function publicSession(session: Session, voteOpen: boolean): PublicSession {

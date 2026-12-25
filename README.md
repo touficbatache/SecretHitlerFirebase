@@ -171,7 +171,8 @@ The database holds two things about a game:
 - `playerViews/[GAMECODE]/[UID]`: what this player may know, and nothing else. Only they can read
   it. It has the players (with a `role`, `membership` and picture only where the rules let this
   player know them), the phase, the board, how many policies are left, who has voted, and this
-  player's own `hand`, `ownVote` and `peekedPolicies`.
+  player's own `hand`, `ownVote` and `peekedPolicies`. Once the game is over, it also has
+  `nextGameCode` if someone chose to play again.
 
 Every write to a game goes through `commitGame` (`functions/src/game-store.ts`), which rewrites all
 the views, and each player's entry in `userGames` (see below), in the same atomic write. The rules
@@ -216,7 +217,7 @@ content-type: application/json
 ```
 
 The player needs a nickname (`INVALID_REQUEST` without one). An account can create 10 games per
-hour, then gets `RATE_LIMITED`.
+hour, then gets `RATE_LIMITED`. The games created with `/playAgain` count too.
 
 ### ==== Join a game ====
 
@@ -373,6 +374,37 @@ content-type: application/json
 { "code": "[GAMECODE]" }
 ```
 
+### ==== Play again ====
+
+Gives the lobby that follows a finished game. The first of its players to call this creates the
+lobby and owns it. The others get the same code, which also shows as `nextGameCode` in everyone's
+view. The app then joins it with `/joinGame`: its creator gets `ALREADY_IN_GAME`.
+
+If that lobby was closed, or its own game is over, the next call creates a new one. So always call
+this rather than joining `nextGameCode` directly.
+
+**Request:**
+
+`POST /playAgain/`
+
+```json
+{
+  "code": "[GAMECODE OF THE FINISHED GAME]"
+}
+```
+
+**Response:**
+
+```http request
+HTTP/1.1 200 OK
+content-type: application/json
+
+{ "code": "[GAMECODE OF THE NEXT GAME]" }
+```
+
+A game that isn't over gets `WRONG_PHASE`. Creating the lobby needs a nickname and counts as a
+game creation, like `/newGame`. Getting the code of one that exists doesn't.
+
 ### ==== GAME END ====
 
 Game will end automatically and a team will win depending on one of these conditions:
@@ -406,7 +438,7 @@ content-type: application/json
 | `NOT_IN_GAME` | 403 | The player isn't in this game, or has tried too many codes of games they aren't in |
 | `NOT_OWNER` | 403 | Only the game's owner can do this |
 | `NOT_YOUR_TURN` | 403 | Another player has to act now |
-| `WRONG_PHASE` | 409 | The game has moved on, or hasn't started: the move was meant for another phase |
+| `WRONG_PHASE` | 409 | The game has moved on, or hasn't started: the move was meant for another phase. For `/playAgain`, the game isn't over |
 | `PAUSED` | 409 | A result is showing: moves resume when the pause is over |
 | `GAME_BUSY` | 409 | Another request on this game took more than 15 seconds, or this one ran out of time before saving. The move was not played: retrying is safe |
 | `ALREADY_IN_GAME` | 409 | The player already joined this game |

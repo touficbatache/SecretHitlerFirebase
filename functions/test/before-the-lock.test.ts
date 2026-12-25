@@ -86,6 +86,7 @@ const ROUTES: string[] = [
   "startGame",
   "setGameVisibility",
   "vote",
+  "playAgain",
 ]
 
 test("a malformed game code is rejected before it is used in a database path", async () => {

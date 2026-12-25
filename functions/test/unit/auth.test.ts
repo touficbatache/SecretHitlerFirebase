@@ -220,7 +220,7 @@ test("a player whose account was deleted is UNAUTHENTICATED, and Firebase Auth f
   }
 })
 
-test("only newGame and joinGame load the name, after the login check and before the game is locked", () => {
+test("only newGame, joinGame and playAgain load the name, after the login check and before the game is locked", () => {
   const routes: Record<string, unknown[]> = {}
   const app: object = {
     post: (path: string, handlers: unknown[]) => {
@@ -232,7 +232,7 @@ test("only newGame and joinGame load the name, after the login check and before 
   const withName: string[] = Object.keys(routes).filter((path: string) =>
     routes[path].includes(displayNameHandler),
   )
-  assert.deepEqual(withName.sort(), ["/joinGame", "/newGame"])
+  assert.deepEqual(withName.sort(), ["/joinGame", "/newGame", "/playAgain"])
   for (const [path, handlers] of Object.entries(routes)) {
     assert.ok(handlers.includes(isAuthenticatedHandler), `${path} checks the login`)
   }

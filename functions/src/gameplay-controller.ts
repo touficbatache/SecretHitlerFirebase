@@ -17,6 +17,7 @@ import {
 import { ErrorCode, sendError, sendInternalError, sendRuleError } from "./errors"
 import { claimGameCode, recordGameCreation } from "./game-creation"
 import { commitGame, deleteGame, withChanges } from "./game-store"
+import { getGameData } from "./handlers/game-data-handler"
 import { GameLockContext } from "./handlers/game-lock"
 import { ChamberStatus, GameVisibility } from "./objects"
 import { handleCreated, handleSuccess, secureRandom } from "./utils"
@@ -25,42 +26,103 @@ import Reference = database.Reference
 
 export async function newGame(req: Request, res: Response): Promise<void> {
   try {
-    const userId: string = isSimulated(res) ? "randId0" : res.locals.uid
-    const userName: string | undefined = isSimulated(res) ? "randName0" : res.locals.name
-    if (userName === undefined) {
-      sendError(res, "INVALID_REQUEST", NAME_REQUIRED_MESSAGE)
-      return
-    }
-
-    // Simulated requests all act as the same player, so they aren't limited
-    if (!isSimulated(res) && !(await recordGameCreation(userId))) {
-      sendError(res, "RATE_LIMITED")
-      return
-    }
-
-    const game: Record<string, unknown> = {
-      [constants.DATABASE_NODE_OWNER_ID]: userId,
-      [constants.DATABASE_NODE_CREATED_AT]: Date.now(),
-      [constants.DATABASE_NODE_PLAYERS]: [_user(userId, userName)],
-      [constants.DATABASE_NODE_CONNECTED]: { [userId]: true },
-      [constants.DATABASE_NODE_VISIBILITY]: GameVisibility.PRIVATE,
-      [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.waiting],
-      [constants.DATABASE_NODE_ELECTION_TRACKER]: 0,
-    }
-    const gameCode: string | undefined = await claimGameCode(game)
-    if (gameCode === undefined) {
-      sendError(res, "INTERNAL", "No free game code found")
-      return
-    }
-    // The owner's view. If this fails, the next request on the game makes it (playerViewsHandler).
-    await commitGame(undefined, gameCode, game, {})
-
-    handleCreated(res, { code: gameCode })
-    return
+    const gameCode: string | undefined = await _createLobby(res)
+    if (gameCode !== undefined) handleCreated(res, { code: gameCode })
   } catch (err) {
     sendInternalError(res, err)
-    return
   }
+}
+
+/**
+ * Creates a private lobby owned by the caller, and returns its code. Sends the error and returns
+ * undefined if it can't.
+ *
+ * @param previousCode the finished game this lobby follows, if any (see playAgain).
+ */
+async function _createLobby(res: Response, previousCode?: string): Promise<string | undefined> {
+  const userId: string = isSimulated(res) ? "randId0" : res.locals.uid
+  const userName: string | undefined = isSimulated(res) ? "randName0" : res.locals.name
+  if (userName === undefined) {
+    sendError(res, "INVALID_REQUEST", NAME_REQUIRED_MESSAGE)
+    return undefined
+  }
+
+  // Simulated requests all act as the same player, so they aren't limited
+  if (!isSimulated(res) && !(await recordGameCreation(userId))) {
+    sendError(res, "RATE_LIMITED")
+    return undefined
+  }
+
+  const game: Record<string, unknown> = {
+    [constants.DATABASE_NODE_OWNER_ID]: userId,
+    [constants.DATABASE_NODE_CREATED_AT]: Date.now(),
+    [constants.DATABASE_NODE_PLAYERS]: [_user(userId, userName)],
+    [constants.DATABASE_NODE_CONNECTED]: { [userId]: true },
+    [constants.DATABASE_NODE_VISIBILITY]: GameVisibility.PRIVATE,
+    [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.waiting],
+    [constants.DATABASE_NODE_ELECTION_TRACKER]: 0,
+    ...(previousCode !== undefined
+      ? { [constants.DATABASE_NODE_PREVIOUS_CODE]: previousCode }
+      : {}),
+  }
+  const gameCode: string | undefined = await claimGameCode(game)
+  if (gameCode === undefined) {
+    sendError(res, "INTERNAL", "No free game code found")
+    return undefined
+  }
+  // The owner's view. If this fails, the next request on the game makes it (playerViewsHandler).
+  await commitGame(undefined, gameCode, game, {})
+  return gameCode
+}
+
+/**
+ * POST /playAgain { code }: the lobby that follows a finished game, for the app to join with
+ * /joinGame. The first player to ask creates it, and owns it. The others get the same code: this
+ * runs under the finished game's lock, so even simultaneous calls agree on one lobby.
+ */
+export async function playAgain(req: Request, res: Response): Promise<void> {
+  try {
+    const { gameLock, gameCode, gameData } = res.locals
+
+    if (gameData[constants.DATABASE_NODE_STATUS] !== ChamberStatus[ChamberStatus.gameEnded]) {
+      sendError(res, "WRONG_PHASE", "The game isn't over")
+      return
+    }
+
+    const nextCode: string | undefined = gameData[constants.DATABASE_NODE_NEXT_GAME_CODE]
+    if (nextCode !== undefined && (await _isNextGame(nextCode, gameCode))) {
+      handleSuccess(res, { code: nextCode })
+      return
+    }
+
+    const createdCode: string | undefined = await _createLobby(res, gameCode)
+    if (createdCode === undefined) return
+    // Also tells the other players, through their views
+    await commitGame(gameLock, gameCode, gameData, {
+      [constants.DATABASE_NODE_NEXT_GAME_CODE]: createdCode,
+    })
+    handleSuccess(res, { code: createdCode })
+  } catch (err) {
+    sendInternalError(res, err)
+  }
+}
+
+/**
+ * Whether `nextCode` is still the game that follows `gameCode`. It isn't if its lobby was closed:
+ * its code may even be another group's game by now, hence the check on `previousCode`. Nor if it
+ * is over too. One that has started still is: /joinGame then says so.
+ */
+async function _isNextGame(nextCode: string, gameCode: string): Promise<boolean> {
+  const next: any = await getGameData(nextCode)
+  const over: string[] = [
+    ChamberStatus[ChamberStatus.deleted],
+    ChamberStatus[ChamberStatus.gameEnded],
+  ]
+  return (
+    next !== undefined &&
+    next[constants.DATABASE_NODE_PREVIOUS_CODE] === gameCode &&
+    !over.includes(next[constants.DATABASE_NODE_STATUS])
+  )
 }
 
 export async function setGameVisibility(req: Request, res: Response): Promise<void> {

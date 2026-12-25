@@ -17,7 +17,7 @@ import {
   MAX_GAME_CREATIONS,
   recordGameCreation,
 } from "../src/game-creation"
-import { joinGame, newGame } from "../src/gameplay-controller"
+import { joinGame, newGame, playAgain } from "../src/gameplay-controller"
 
 import { act, api, ApiResult, game, getGame, putGame, read, waitForGame, write } from "./helpers"
 
@@ -283,6 +283,19 @@ test("a player without a name can't create a game: INVALID_REQUEST, and nothing 
     assert.equal(res.body.error.code, "INVALID_REQUEST")
   }
   assert.equal(await read(`gameCreations/${uid}`), null)
+})
+
+test("playing again needs a name too, as it creates a game", async () => {
+  await write("gameCreations/randId1", null)
+  stubAccounts(undefined)
+  const finished: Record<string, unknown> = game({ status: "gameEnded" }, 5)
+  const res: HandlerResult = await call(playAgain, "randId1", {
+    gameCode: "950050",
+    gameData: finished,
+  })
+  assert.equal(res.status, 400, JSON.stringify(res.body))
+  assert.equal(res.body.error.code, "INVALID_REQUEST")
+  assert.equal(await read("gameCreations/randId1"), null)
 })
 
 test("the 11th game an account creates within an hour is refused with RATE_LIMITED", async () => {

@@ -10,6 +10,7 @@ import {
   joinGame,
   legacyRoutes,
   newGame,
+  playAgain,
   playerViewsHandler,
   setGameVisibility,
   startGame,
@@ -64,6 +65,9 @@ export function routesConfig(app: Application): void {
   app.post("/unJoinGame", [...onGame(), verifyInGameHandler, unJoinGame])
 
   app.post("/startGame", [...onGame(), verifyInGameHandler, ownerOnlyHandler, startGame])
+
+  // After a game is over. The caller's name is for the lobby they may create.
+  app.post("/playAgain", [...withDisplayName(onGame()), verifyInGameHandler, playAgain])
 
   // Every game move: the rules engine decides whose turn it is (see act)
   app.post("/action", [...onGame("action"), verifyInGameHandler, act])
