@@ -1,0 +1,203 @@
+/**
+ * Each player's list of games, for the Game history page: `userGames/<uid>/<createdAt>-<code>`
+ * holds the few facts the page shows about one game. Opening the page reads this player's list,
+ * and not every game ever played.
+ *
+ * Every write to a game rewrites its entries in full (see commitGame), so they can't drift away
+ * from it. The database rules grant clients no access to this node: the API reads it for them.
+ */
+import * as admin from "firebase-admin"
+
+import * as constants from "./constants"
+import { acquireGameLock, assertLockHeld, GameLock, releaseGameLock } from "./handlers/game-lock"
+import { ChamberStatus, ChamberSubStatus, GameVisibility } from "./objects"
+
+import Reference = admin.database.Reference
+
+export interface GameInfo {
+  code: string
+  createdAt: number
+  playerCount: number
+  startedAt: number
+  visibility: GameVisibility
+  status: ChamberStatus
+  subStatus: ChamberSubStatus
+}
+
+/** An entry as stored, with the `rev` of the game it was made from (0 if the game has none). */
+type GameEntry = GameInfo & { rev: number }
+
+/** How many games are added to the index at the same time (see _fillIndex). */
+const FILL_BATCH_SIZE: number = 20
+
+/**
+ * The writes, by path from the root, that bring the index up to date when a game changes from
+ * `before` to `after`: an entry for each of its players, and none for those who left.
+ *
+ * Part of every write to a game, so it never throws, nor returns anything the database refuses,
+ * whatever an old game holds or lacks: that would block the game's moves.
+ */
+export function indexChanges(gameCode: string, before: any, after: any): Record<string, unknown> {
+  const key: string = _entryKey(gameCode, after)
+  const entry: GameEntry = _entry(gameCode, after)
+  return Object.fromEntries([
+    ..._playerIds(before).map((id: string) => [_entryPath(id, key), null]),
+    ..._playerIds(after).map((id: string) => [_entryPath(id, key), entry]),
+  ])
+}
+
+/** The games this player is in, newest first. */
+export async function gamesOfPlayer(userId: string): Promise<GameInfo[]> {
+  // Read before the entries, and not at the same time: once it's there, the entries are too
+  const isIndexFilled: boolean = (
+    await _ref(constants.DATABASE_NODE_USER_GAMES_FILLED).get()
+  ).exists()
+  const entries: GameEntry[] = isIndexFilled
+    ? Object.values(
+        (await _ref(constants.DATABASE_NODE_USER_GAMES).child(userId).get()).val() ?? {},
+      )
+    : await _entriesFromEveryGame(userId)
+
+  return entries
+    .map(_info)
+    .sort((a: GameInfo, b: GameInfo) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+}
+
+/**
+ * This player's entries, made from every game, for as long as the games from before the index
+ * aren't all in it. Adds them on the way: normally, only the first call ever gets here.
+ */
+async function _entriesFromEveryGame(userId: string): Promise<GameEntry[]> {
+  const games: Record<string, any> =
+    (await _ref(constants.DATABASE_NODE_ONGOING_GAMES).get()).val() ?? {}
+  try {
+    await _fillIndex(games)
+  } catch (err: any) {
+    // The player still gets their games, and the next call tries again
+    console.error("Filling the index of games failed", err)
+  }
+  return Object.entries(games)
+    .filter(([, game]: [string, any]) => _playerIds(game).includes(userId))
+    .map(([code, game]: [string, any]) => _entry(code, game))
+}
+
+/**
+ * Adds the games that aren't in the index yet, then notes that it's complete, only if every one
+ * of them was added. Otherwise the next call carries on with those that are left.
+ */
+async function _fillIndex(games: Record<string, any>): Promise<void> {
+  const index: any = (await _ref(constants.DATABASE_NODE_USER_GAMES).get()).val() ?? {}
+  const missing: string[] = Object.keys(games).filter(
+    (code: string) => !_isIndexed(code, games[code], index),
+  )
+  let allAdded: boolean = true
+  for (let i: number = 0; i < missing.length; i += FILL_BATCH_SIZE) {
+    const added: boolean[] = await Promise.all(
+      missing.slice(i, i + FILL_BATCH_SIZE).map(_addToIndex),
+    )
+    allAdded &&= added.every(Boolean)
+  }
+  if (allAdded) await _ref(constants.DATABASE_NODE_USER_GAMES_FILLED).set(true)
+}
+
+/** Whether the index holds this version of the game, for each of its players. */
+function _isIndexed(gameCode: string, game: any, index: any): boolean {
+  const key: string = _entryKey(gameCode, game)
+  return (
+    game[constants.DATABASE_NODE_UPDATED_AT] !== undefined &&
+    _playerIds(game).every((id: string) => index[id]?.[key]?.rev === _rev(game))
+  )
+}
+
+/**
+ * Adds a game from before the index. Returns whether that's done.
+ *
+ * The game is read again while holding its lock: it may have changed since all of them were read.
+ * An entry made from that older read could undo the one a move has just written, for good if the
+ * game is over by now, or bring back a lobby that was closed. Only the first save of a new lobby
+ * doesn't take the lock (see newGame), and its entry says the same as the one made here.
+ */
+async function _addToIndex(gameCode: string): Promise<boolean> {
+  // A busy game is left for the next call, rather than making the player wait for it
+  const lock: GameLock | undefined = await acquireGameLock(gameCode, async () => true)
+  if (lock === undefined) return false
+  try {
+    const game: any = (
+      await _ref(constants.DATABASE_NODE_ONGOING_GAMES).child(gameCode).get()
+    ).val()
+    if (game === null) return true
+
+    const updates: Record<string, unknown> = indexChanges(gameCode, {}, game)
+    const updatedAt: unknown =
+      game[constants.DATABASE_NODE_STARTED_AT] ?? game[constants.DATABASE_NODE_CREATED_AT]
+    if (game[constants.DATABASE_NODE_UPDATED_AT] === undefined && updatedAt !== undefined) {
+      updates[
+        `${constants.DATABASE_NODE_ONGOING_GAMES}/${gameCode}/${constants.DATABASE_NODE_UPDATED_AT}`
+      ] = updatedAt
+    }
+    assertLockHeld({ gameCode, ...lock })
+    await admin.database().ref().update(updates)
+    return true
+  } catch (err: any) {
+    console.error("Adding a game to the index failed", err)
+    return false
+  } finally {
+    await releaseGameLock(gameCode, lock.token).catch((err: any) =>
+      console.error("Failed to release a game lock", err),
+    )
+  }
+}
+
+function _entry(gameCode: string, game: any): GameEntry {
+  const entry: Record<string, unknown> = {
+    code: gameCode,
+    rev: _rev(game),
+    createdAt: game[constants.DATABASE_NODE_CREATED_AT],
+    playerCount: _players(game).length,
+    startedAt: game[constants.DATABASE_NODE_STARTED_AT],
+    visibility: game[constants.DATABASE_NODE_VISIBILITY],
+    status: game[constants.DATABASE_NODE_STATUS],
+    subStatus: game[constants.DATABASE_NODE_SUB_STATUS],
+  }
+  // The database refuses undefined values, and an old game may lack any of these
+  return Object.fromEntries(
+    Object.entries(entry).filter(([, value]: [string, unknown]) => value != null),
+  ) as unknown as GameEntry
+}
+
+/** An entry as the app gets it. */
+function _info(entry: GameEntry): GameInfo {
+  const info: GameInfo & { rev?: number } = { ...entry }
+  delete info.rev
+  return info
+}
+
+/** With the time of creation, so that a later game with the same code gets its own entry. */
+function _entryKey(gameCode: string, game: any): string {
+  const createdAt: unknown = game[constants.DATABASE_NODE_CREATED_AT]
+  return `${Number.isInteger(createdAt) ? createdAt : 0}-${gameCode}`
+}
+
+function _entryPath(userId: string, key: string): string {
+  return `${constants.DATABASE_NODE_USER_GAMES}/${userId}/${key}`
+}
+
+function _rev(game: any): number {
+  return game[constants.DATABASE_NODE_REV] ?? 0
+}
+
+/** The players, whether `game` is as stored (by key) or as `getGameData` returns it (a list). */
+function _players(game: any): any[] {
+  return Object.values(game[constants.DATABASE_NODE_PLAYERS] ?? {})
+}
+
+/** The ids that can be part of a database path: all of them, unless the game is damaged. */
+function _playerIds(game: any): string[] {
+  return _players(game)
+    .map((player: any) => player?.[constants.DATABASE_NODE_ID])
+    .filter((id: unknown) => typeof id === "string" && /^[^.#$/[\]]+$/.test(id))
+}
+
+function _ref(path: string): Reference {
+  return admin.database().ref(path)
+}

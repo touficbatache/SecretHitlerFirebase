@@ -174,9 +174,20 @@ The database holds two things about a game:
   player's own `hand`, `ownVote` and `peekedPolicies`.
 
 Every write to a game goes through `commitGame` (`functions/src/game-store.ts`), which rewrites all
-the views in the same atomic write. The rules engine decides what each player may know (`viewFor`).
+the views, and each player's entry in `userGames` (see below), in the same atomic write. The rules engine decides what each player may know (`viewFor`).
 
 Never store a secret where a database rule lets players read.
+
+### Game history
+
+`userGames/[UID]/[CREATED_AT]-[GAMECODE]` holds what the Game history page shows about each of a
+player's games. Only the API reads it (`/getGamesForSelf`), so opening the page doesn't download
+every game (`functions/src/game-index.ts`).
+
+The games from before this list are added to it by the first call to `/getGamesForSelf`, which then
+sets `migrations/userGames`. Until that is set, every call still reads all the games. If the
+functions are ever rolled back to a version without the list and then deployed again, delete
+`migrations/userGames` in the Firebase console: the next call adds what is missing.
 
 ## API description
 

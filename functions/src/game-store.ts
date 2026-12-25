@@ -1,15 +1,17 @@
 import * as admin from "firebase-admin"
 
 import * as constants from "./constants"
+import { indexChanges } from "./game-index"
 import { assertLockHeld, GameLockContext } from "./handlers/game-lock"
 import { playerViews } from "./player-views"
 
 /**
  * Saves changes to a game. Every write to a game goes through here or deleteGame, because each
- * one must also rewrite what every player sees (see player-views.ts). It's all one atomic write:
- * a player never sees a phase without the cards that go with it.
+ * one must also rewrite what every player sees (see player-views.ts), and the game's entry in
+ * their Game history (see game-index.ts). It's all one atomic write: a player never sees a phase
+ * without the cards that go with it.
  *
- * The views are rewritten in full from the game each time, so they can't drift away from it.
+ * Both are rewritten in full from the game each time, so they can't drift away from it.
  *
  * @param lock the request's lock on the game: nothing is written if it has expired. Undefined
  *   only for a game that nobody else knows about yet.
@@ -27,8 +29,10 @@ export async function commitGame(
   const allChanges: Record<string, unknown> = {
     ...changes,
     [constants.DATABASE_NODE_REV]: (game[constants.DATABASE_NODE_REV] ?? 0) + 1,
+    [constants.DATABASE_NODE_UPDATED_AT]: Date.now(),
   }
-  const views: Record<string, unknown> = playerViews(withChanges(game, allChanges))
+  const changedGame: any = withChanges(game, allChanges)
+  const views: Record<string, unknown> = playerViews(changedGame)
   const gamePath: string = `${constants.DATABASE_NODE_ONGOING_GAMES}/${gameCode}`
 
   if (lock !== undefined) assertLockHeld(lock)
@@ -43,11 +47,15 @@ export async function commitGame(
         ]),
       ),
       [`${constants.DATABASE_NODE_PLAYER_VIEWS}/${gameCode}`]: views,
+      ...indexChanges(gameCode, game, changedGame),
       ...extra,
     })
 }
 
-/** Removes a game, and everything stored about it elsewhere. */
+/**
+ * Removes a game, and everything stored about it elsewhere. Only for a lobby whose players were
+ * removed first: that write takes it out of their Game history (see unJoinGame).
+ */
 export async function deleteGame(lock: GameLockContext, gameCode: string): Promise<void> {
   assertLockHeld(lock)
   await admin

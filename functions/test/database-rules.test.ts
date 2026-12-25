@@ -166,6 +166,24 @@ test("players can't read or write how many games anyone created", async () => {
   assert.equal(await request("PUT", "gameCreations/bob/first", "alice", 1), 401, "someone else's")
 })
 
+test("players can't read or write anyone's list of games, not even their own", async () => {
+  const entry: string = "userGames/alice/1000-111111"
+  assert.equal(await request("PUT", entry, "admin", { code: "111111", rev: 1 }), 200)
+  assert.equal(await request("GET", entry, "alice"), 401, "one game")
+  assert.equal(await request("GET", "userGames/alice", "alice"), 401, "their own list")
+  assert.equal(await request("GET", "userGames", "alice"), 401, "everyone's")
+  assert.equal(await request("PUT", entry, "alice", { code: "222222" }), 401)
+  assert.equal(await request("PUT", "userGames/alice/2000-222222", "alice", { rev: 1 }), 401)
+  assert.equal(await request("DELETE", "userGames/alice", "alice"), 401)
+})
+
+test("players can't read or write what tells whether the lists of games are complete", async () => {
+  assert.equal(await request("GET", "migrations", "alice"), 401)
+  assert.equal(await request("GET", "migrations/userGames", "alice"), 401)
+  assert.equal(await request("PUT", "migrations/userGames", "alice", true), 401)
+  assert.equal(await request("DELETE", "migrations/userGames", "alice"), 401)
+})
+
 test("the games have an index on visibility, for the public games list", async () => {
   const query: string = `orderBy="visibility"&equalTo="public"`
   // The database refuses a query that has no index, even from an admin

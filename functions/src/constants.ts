@@ -16,12 +16,19 @@ export const DATABASE_NODE_ACTION_RECEIPTS: string = "actionReceipts"
 /** What each player may see of their game, by game code and player id (see player-views.ts). */
 export const DATABASE_NODE_PLAYER_VIEWS: string = "playerViews"
 
+/** What the Game history page shows, by player id (see game-index.ts). */
+export const DATABASE_NODE_USER_GAMES: string = "userGames"
+/** Set once the games from before `userGames` are all in it. */
+export const DATABASE_NODE_USER_GAMES_FILLED: string = "migrations/userGames"
+
 /// Chamber
 /** Counts the writes to the game. A game without it has no player views yet. */
 export const DATABASE_NODE_REV: string = "rev"
 export const DATABASE_NODE_OWNER_ID: string = "ownerId"
 export const DATABASE_NODE_CREATED_AT: string = "createdAt"
 export const DATABASE_NODE_STARTED_AT: string = "startedAt"
+/** When the game was last written, on the server's clock. */
+export const DATABASE_NODE_UPDATED_AT: string = "updatedAt"
 export const DATABASE_NODE_PLAYERS: string = "players"
 export const DATABASE_NODE_CONNECTED: string = "connected"
 export const DATABASE_NODE_GAME_TYPE: string = "gameType"
