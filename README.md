@@ -99,6 +99,11 @@ This runs the engine tests, then builds the functions, starts the emulators on t
 Actions runs the lint and all the tests on every pull request and on `master`
 (`.github/workflows/ci.yml`).
 
+It also plays full games in real browsers, with the app from
+[SecretHitlerSvelte](https://github.com/touficbatache/SecretHitlerSvelte) against this version of the
+API (`.github/workflows/full-games.yml`). A failure there doesn't stop a deploy: check it before
+merging. The app's README says how to run these games on your machine.
+
 ## Deploy to production
 
 Every merge to `master` deploys itself: once the tests pass, GitHub Actions deploys the functions,

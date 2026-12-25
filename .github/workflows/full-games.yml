@@ -1,0 +1,19 @@
+name: Full games
+
+# Plays full games in real browsers, one per player, with the app against this version of the API. The
+# games and the steps to run them are in SecretHitlerSvelte. It isn't part of ci.yml, so that a slow
+# game never holds back a deploy.
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  full-games:
+    name: Against the live app's code
+    uses: touficbatache/SecretHitlerSvelte/.github/workflows/full-game.yml@master
+    with:
+      server-ref: ${{ github.sha }}
