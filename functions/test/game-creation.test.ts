@@ -46,7 +46,7 @@ function stubAccounts(displayName: unknown): string[] {
   const auth: object = {
     getUser: async (uid: string) => {
       lookups.push(uid)
-      return { uid, displayName }
+      return { uid, displayName, providerData: [] }
     },
   }
   Object.defineProperty(admin, "auth", { configurable: true, value: () => auth })

@@ -1,7 +1,7 @@
 import { Request, Response } from "express"
 import { NextFunction } from "express-serve-static-core"
 import * as admin from "firebase-admin"
-import { UserRecord } from "firebase-admin/lib/auth"
+import { UserInfo, UserRecord } from "firebase-admin/lib/auth"
 
 import { isDevMode } from "../dev-mode"
 import { sendError, sendInternalError } from "../errors"
@@ -38,6 +38,19 @@ export function cleanDisplayName(name: unknown): string | undefined {
   return cleaned
 }
 
+/**
+ * The name the player chose for their account. Signing in with Google can put the Google account's
+ * name there, often a real name the player never chose to show. So a name that is exactly Google's
+ * counts as missing, and the player is asked for a nickname.
+ */
+function chosenName(userRecord: UserRecord): string | undefined {
+  const isGoogleName: boolean = userRecord.providerData.some(
+    (provider: UserInfo) =>
+      provider.providerId === "google.com" && provider.displayName === userRecord.displayName,
+  )
+  return isGoogleName ? undefined : userRecord.displayName
+}
+
 /** What a player without a usable name is told when they create or join a game. */
 export const NAME_REQUIRED_MESSAGE: string = "Choose a nickname first"
 
@@ -61,7 +74,7 @@ export async function displayNameHandler(
     let name: unknown = res.locals.name
     if (!isDevMode()) {
       const userRecord: UserRecord = await admin.auth().getUser(res.locals.uid)
-      name = userRecord.displayName
+      name = chosenName(userRecord)
     }
     res.locals = { ...res.locals, name: cleanDisplayName(name) }
     next()

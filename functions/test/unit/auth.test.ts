@@ -171,7 +171,7 @@ test("the name comes from the player's account, cleaned", async () => {
   stubAuth({
     getUser: async (uid: string) => {
       lookups.push(uid)
-      return { uid, displayName: "  new\u0000 name\n" }
+      return { uid, displayName: "  new\u0000 name\n", providerData: [] }
     },
   })
   // What the login check leaves: a name in the token is not even kept
@@ -183,11 +183,74 @@ test("the name comes from the player's account, cleaned", async () => {
 
 test("a player without a usable name goes on without one, for the route to refuse", async () => {
   for (const displayName of [undefined, null, "", "   ", "\u200b\u200b", "\n\t", 42]) {
-    stubAuth({ getUser: async (uid: string) => ({ uid, displayName }) })
+    stubAuth({ getUser: async (uid: string) => ({ uid, displayName, providerData: [] }) })
     const { res, passed } = await loadName({ uid: "user-1" })
     const what: string = JSON.stringify(displayName) ?? "undefined"
     assert.ok(passed, what)
     assert.equal(res.locals.name, undefined, what)
+    assert.equal(res.statusCode, undefined, what)
+  }
+})
+
+test("the name of a Google account is never used, only a nickname the player chose", async () => {
+  const phone: object = { providerId: "phone", uid: "+33600000000" }
+  const password: object = { providerId: "password", uid: "sam@example.com" }
+  const google: object = { providerId: "google.com", uid: "1234", displayName: "Sam Example" }
+  const namelessGoogle: object = { providerId: "google.com", uid: "1234" }
+  const cases: {
+    what: string
+    displayName?: string
+    providerData: object[]
+    expected: string | undefined
+  }[] = [
+    {
+      what: "a new Google account",
+      displayName: "Sam Example",
+      providerData: [google],
+      expected: undefined,
+    },
+    {
+      what: "Google's name on an account with other sign-in methods",
+      displayName: "Sam Example",
+      providerData: [phone, password, google],
+      expected: undefined,
+    },
+    {
+      what: "Google and no name",
+      providerData: [phone, google],
+      expected: undefined,
+    },
+    {
+      what: "Google and a nickname",
+      displayName: "sam",
+      providerData: [phone, google],
+      expected: "sam",
+    },
+    {
+      what: "a nickname and a Google account without a name",
+      displayName: "sam",
+      providerData: [phone, namelessGoogle],
+      expected: "sam",
+    },
+    {
+      what: "a phone account",
+      displayName: "sam",
+      providerData: [phone],
+      expected: "sam",
+    },
+    {
+      // Only Google's own entry counts
+      what: "a name repeated by another sign-in method",
+      displayName: "sam",
+      providerData: [{ ...password, displayName: "sam" }],
+      expected: "sam",
+    },
+  ]
+  for (const { what, displayName, providerData, expected } of cases) {
+    stubAuth({ getUser: async (uid: string) => ({ uid, displayName, providerData }) })
+    const { res, passed } = await loadName({ uid: "user-1" })
+    assert.ok(passed, what)
+    assert.equal(res.locals.name, expected, what)
     assert.equal(res.statusCode, undefined, what)
   }
 })
