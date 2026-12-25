@@ -279,7 +279,8 @@ content-type: application/json
 { "code": "[GAMECODE]" }
 ```
 
-The player needs a nickname (`INVALID_REQUEST` without one). The name of their Google account doesn't
+The player needs a verified email on their account (`EMAIL_REQUIRED` without one), and a nickname
+(`INVALID_REQUEST` without one). The name of their Google account doesn't
 count as one, because it's often a real name (`functions/src/auth/display-name.ts`).
 
 An account can create 10 games per hour, then gets `RATE_LIMITED`. The games created with
@@ -306,7 +307,8 @@ content-type: application/json
 { "code": "[GAMECODE]" }
 ```
 
-The player needs a nickname (`INVALID_REQUEST` without one). A player who is already in the game
+The player needs a verified email (`EMAIL_REQUIRED` without one) and a nickname (`INVALID_REQUEST`
+without one), like to create a game. A player who is already in the game
 gets `ALREADY_IN_GAME`, even if the game is full or has started: this is how the app brings a
 player back into their game.
 
@@ -464,8 +466,8 @@ content-type: application/json
 { "code": "[GAMECODE OF THE NEXT GAME]" }
 ```
 
-A game that isn't over gets `WRONG_PHASE`. Creating the lobby needs a nickname and counts as a
-game creation, like `/newGame`. Getting the code of one that exists doesn't.
+A game that isn't over gets `WRONG_PHASE`. Creating the lobby needs a verified email and a
+nickname, and counts as a game creation, like `/newGame`. Getting the code of one that exists doesn't.
 
 ### ==== Merge two accounts ====
 
@@ -591,6 +593,7 @@ content-type: application/json
 | `INVALID_ACTION` | 422 | This move isn't possible, like discarding a policy that isn't in hand |
 | `NOT_ENOUGH_PLAYERS` | 422 | A game needs at least 5 players |
 | `RATE_LIMITED` | 429 | This account created 10 games, or tried 30 codes of games it isn't in, in the last hour. It can go on when the oldest is an hour old |
+| `EMAIL_REQUIRED` | 403 | Creating or joining a game needs a verified email on the account. Playing on in a game doesn't |
 | `OTHER_ACCOUNT_UNPROVEN` | 403 | For a merge: the other account's token is missing, not valid, too old or from a sign-in by phone, or that account no longer exists. Not a 401, which is about the account that sends the request |
 | `RECENT_SIGN_IN_REQUIRED` | 403 | For a merge: the player signed in to this account more than 10 minutes ago |
 | `PHONE_REQUIRED` | 403 | For a merge: this account has no phone number |

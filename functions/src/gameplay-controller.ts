@@ -44,6 +44,10 @@ export async function newGame(req: Request, res: Response): Promise<void> {
  */
 async function _createLobby(res: Response, previousCode?: string): Promise<string | undefined> {
   const userId: string = isSimulated(res) ? "randId0" : res.locals.uid
+  if (_lacksEmail(res)) {
+    sendError(res, "EMAIL_REQUIRED")
+    return undefined
+  }
   const userName: string | undefined = isSimulated(res) ? "randName0" : res.locals.name
   if (userName === undefined) {
     sendError(res, "INVALID_REQUEST", NAME_REQUIRED_MESSAGE)
@@ -192,7 +196,12 @@ export async function joinGame(req: Request, res: Response): Promise<void> {
       return
     }
 
-    // Only checked here: a player already in the game gets back in whatever their name is now
+    // Only checked here: a player already in the game gets back in whatever their email and name
+    // are now
+    if (_lacksEmail(res)) {
+      sendError(res, "EMAIL_REQUIRED")
+      return
+    }
     const userName: string | undefined = isSimulated(res)
       ? `randName${players.length}`
       : res.locals.name
@@ -218,6 +227,11 @@ export async function joinGame(req: Request, res: Response): Promise<void> {
     sendInternalError(res, err)
     return
   }
+}
+
+/** Whether the caller still has to add or verify an email before they create or join a game. */
+function _lacksEmail(res: Response): boolean {
+  return !isSimulated(res) && res.locals.hasVerifiedEmail !== true
 }
 
 function _user(id: string, name: string) {

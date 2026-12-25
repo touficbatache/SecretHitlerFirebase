@@ -59,6 +59,10 @@ export const NAME_REQUIRED_MESSAGE: string = "Choose a nickname first"
  * newGame, joinGame and playAgain. It stays undefined if the player has no usable name, and those
  * routes then answer INVALID_REQUEST.
  *
+ * Also sets `res.locals.hasVerifiedEmail`, from the same account: those routes answer
+ * EMAIL_REQUIRED without it. The ID token isn't used for this either: right after the player
+ * opens the link in the email, it still says that the email isn't verified.
+ *
  * The name is read from the player's account, not from the ID token: the token keeps the name it
  * was issued with for up to an hour, so it can be missing or out of date after a rename. Reading
  * it here keeps that call to Firebase Auth out of every other request. This runs before
@@ -72,11 +76,13 @@ export async function displayNameHandler(
   try {
     // In dev mode the name is already there: the X-Dev-Uid header, or none for a simulated request
     let name: unknown = res.locals.name
+    let hasVerifiedEmail: boolean = true
     if (!isDevMode()) {
       const userRecord: UserRecord = await admin.auth().getUser(res.locals.uid)
       name = chosenName(userRecord)
+      hasVerifiedEmail = userRecord.email !== undefined && userRecord.emailVerified
     }
-    res.locals = { ...res.locals, name: cleanDisplayName(name) }
+    res.locals = { ...res.locals, name: cleanDisplayName(name), hasVerifiedEmail }
     next()
     return
   } catch (err: any) {
