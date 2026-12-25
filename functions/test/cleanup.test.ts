@@ -221,15 +221,20 @@ test("a game that a request is working on is left alone", async () => {
   for (const code of ["990040", "990041"]) assert.equal((await lockOf(code)).token, "a move")
 })
 
-/** Runs each game's change right before the cleanup, which has already read the game, locks it. */
+/**
+ * Runs each game's change right before the cleanup, which has already read the game, locks it. One
+ * change at a time: together, they'd each wait for the emulator to start one more process, and the
+ * cleanup only has CLEANUP_MAX_MS.
+ */
 function beforeLock(t: TestContext, changes: Record<string, () => Promise<unknown>>): void {
   const real: typeof lockDatabase.transaction = lockDatabase.transaction
+  let previous: Promise<unknown> = Promise.resolve()
   t.after(() => (lockDatabase.transaction = real))
   lockDatabase.transaction = async (...args: Parameters<typeof real>) => {
     const code: string = args[0].key as string
     const change: (() => Promise<unknown>) | undefined = changes[code]
     delete changes[code]
-    await change?.()
+    if (change !== undefined) await (previous = previous.then(change))
     return real(...args)
   }
 }

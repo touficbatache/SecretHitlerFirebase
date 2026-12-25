@@ -198,8 +198,9 @@ functions are ever rolled back to a version without the list and then deployed a
 ### Old games
 
 A game that nobody has changed for 30 days (see its `updatedAt`) is old. Each call to `/newGame`
-removes up to 5 of them, the oldest first, which frees their codes (`functions/src/game-cleanup.ts`). There is no
-scheduled job, so this costs nothing while nobody plays.
+removes up to 5 of them, the oldest first, which frees their codes
+(`functions/src/game-cleanup.ts`). There is no scheduled job, so this costs nothing while nobody
+plays.
 
 - A lobby that never started is deleted. It also leaves its players' Game history.
 - Any other game moves to `archivedGames/[CREATED_AT]-[GAMECODE]`, exactly as it was. It stays in
