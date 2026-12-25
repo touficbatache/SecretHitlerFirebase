@@ -8,7 +8,7 @@ import { LockExpiredError } from "./handlers/game-lock"
  * people reading logs. The HTTP status is the standard one for the kind of error.
  */
 export type ErrorCode =
-  /** Not logged in, or the login or App Check token is invalid. */
+  /** Not logged in, or the login token is invalid. */
   | "UNAUTHENTICATED"
   /** The request body is missing a field or has one of the wrong type. */
   | "INVALID_REQUEST"

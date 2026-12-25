@@ -5,17 +5,7 @@
 import * as assert from "node:assert/strict"
 import { test } from "node:test"
 
-import {
-  act,
-  advanceWhenDue,
-  api,
-  ApiResult,
-  game,
-  getGame,
-  newGame,
-  putGame,
-  receiptsOf,
-} from "./helpers"
+import { act, api, ApiResult, game, getGame, newGame, putGame, receiptsOf } from "./helpers"
 
 const nominating: (overrides?: Record<string, unknown>) => Record<string, unknown> = (
   overrides: Record<string, unknown> = {},
@@ -206,25 +196,11 @@ test("a retried policy peek shows the same policies, and receipts are kept per p
   assert.equal(receipts.randId1.id, "peek")
 })
 
-test("the routes from before /action still work, with the new errors", async () => {
+test("the routes from before /action are gone", async () => {
   const code: string = "940007"
   await putGame(code, nominating())
-  const routes: [string, Record<string, unknown>][] = [
-    ["chooseChancellor", { chancellorId: "randId3" }],
-    ...Array.from({ length: 7 }, (): [string, Record<string, unknown>] => ["vote", { vote: true }]),
-  ]
-  for (const [path, body] of routes) {
-    const res: ApiResult = await api(path, { code, ...body })
-    assert.equal(res.status, 200, `${path}: ${res.body}`)
-  }
-  await advanceWhenDue(code)
-
-  const wrongDiscard: ApiResult = await api("chancellorDiscardPolicy", { code, policy: "liberal" })
-  assert.deepEqual([wrongDiscard.status, wrongDiscard.error], [409, "WRONG_PHASE"])
-  assert.equal((await api("presidentDiscardPolicy", { code, policy: "liberal" })).status, 200)
-  assert.equal((await api("chancellorDiscardPolicy", { code, policy: "liberal" })).status, 200)
-  assert.equal((await getGame(code)).policies.board.liberal, 1)
-
-  const invalid: ApiResult = await api("answerVeto", { code })
-  assert.deepEqual([invalid.status, invalid.error], [400, "INVALID_REQUEST"])
+  const body: Record<string, unknown> = { code, chancellorId: "randId3" }
+  const res: ApiResult = await api("chooseChancellor", body, { as: "randId1" })
+  assert.equal(res.status, 404, res.body)
+  assert.equal((await getGame(code)).currentSession.chancellorId, undefined, "nothing was played")
 })

@@ -1,3 +1,7 @@
+// First, so that everything below logs through it: gives each console.warn or console.error its
+// severity in the function logs, where they would otherwise all look like plain messages
+import "firebase-functions/logger/compat"
+
 // Firebase & Express.js imports
 import * as cors from "cors"
 import * as express from "express"
@@ -5,10 +9,8 @@ import { Express } from "express-serve-static-core"
 import * as admin from "firebase-admin"
 import * as functions from "firebase-functions"
 
-// import { onSchedule } from "firebase-functions/v2/scheduler"
 import { isDevMode } from "./dev-mode"
 import { routesConfig } from "./routes-config"
-// import { getGameData, getInactiveGameCodes } from "./handlers/game-data-handler"
 
 if (process.env.DEV === "true" && !isDevMode()) {
   console.warn("DEV=true is ignored outside the Firebase emulator. Authentication stays enabled.")

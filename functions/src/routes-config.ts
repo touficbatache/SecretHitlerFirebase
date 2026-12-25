@@ -1,6 +1,5 @@
 import { Application, RequestHandler } from "express"
 
-import { appCheckVerification } from "./appcheck/app-check-verification"
 import { isAuthenticatedHandler } from "./auth/authenticated"
 import { displayNameHandler } from "./auth/display-name"
 import { getActivePublicGames, getGamesForUser } from "./game-info-controller"
@@ -8,7 +7,6 @@ import {
   act,
   advance,
   joinGame,
-  legacyRoutes,
   newGame,
   playAgain,
   playerViewsHandler,
@@ -31,7 +29,6 @@ import { verifyInGameHandler } from "./handlers/verify-in-game-handler"
  */
 function onGame(route?: GameRoute): RequestHandler[] {
   return [
-    appCheckVerification,
     isAuthenticatedHandler,
     gameAccessHandler(route),
     gameDataHandler,
@@ -51,7 +48,7 @@ function withDisplayName(handlers: RequestHandler[]): RequestHandler[] {
 }
 
 export function routesConfig(app: Application): void {
-  app.post("/newGame", withDisplayName([appCheckVerification, isAuthenticatedHandler, newGame]))
+  app.post("/newGame", withDisplayName([isAuthenticatedHandler, newGame]))
 
   app.post("/setGameVisibility", [
     ...onGame(),
@@ -72,20 +69,12 @@ export function routesConfig(app: Application): void {
   // Every game move: the rules engine decides whose turn it is (see act)
   app.post("/action", [...onGame("action"), verifyInGameHandler, act])
 
-  for (const [path, handler] of Object.entries(legacyRoutes)) {
-    app.post(`/${path}`, [...onGame(), verifyInGameHandler, handler])
-  }
-
   // Clients call this when a pause is over, to move the game on
   app.post("/advance", [...onGame("advance"), verifyInGameHandler, advance])
 
   app.post("/syncView", [...onGame(), verifyInGameHandler, syncView])
 
-  app.post("/getGamesForSelf", [appCheckVerification, isAuthenticatedHandler, getGamesForUser])
+  app.post("/getGamesForSelf", [isAuthenticatedHandler, getGamesForUser])
 
-  app.post("/getActivePublicGames", [
-    appCheckVerification,
-    isAuthenticatedHandler,
-    getActivePublicGames,
-  ])
+  app.post("/getActivePublicGames", [isAuthenticatedHandler, getActivePublicGames])
 }
