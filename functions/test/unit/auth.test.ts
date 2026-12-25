@@ -116,8 +116,8 @@ test("a request is authenticated from its ID token alone, with no call to Fireba
 })
 
 test("a request without a valid ID token is rejected", async () => {
-  const realError: typeof console.error = console.error
-  console.error = () => undefined // the rejected token is logged
+  const realWarn: typeof console.warn = console.warn
+  console.warn = () => undefined // the rejected token is logged
   try {
     stubAuth({
       verifyIdToken: async () => {
@@ -142,7 +142,7 @@ test("a request without a valid ID token is rejected", async () => {
       assert.deepEqual(res.locals, {}, what)
     }
   } finally {
-    console.error = realError
+    console.warn = realWarn
   }
 })
 

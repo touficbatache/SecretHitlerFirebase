@@ -48,7 +48,8 @@ export async function isAuthenticatedHandler(
     next()
     return
   } catch (err: any) {
-    console.error(`${err.code} -  ${err.message}`)
+    // A warning: an expired or invalid token is the caller's problem, not a failure of the server
+    console.warn(`${err.code} -  ${err.message}`)
     sendError(res, "UNAUTHENTICATED")
     return
   }
