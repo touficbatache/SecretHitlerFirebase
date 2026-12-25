@@ -268,7 +268,9 @@ test("a new game is stored as before, with the name from the player's account", 
     status: "waiting",
     electionTracker: 0,
     rev: 1,
+    updatedAt: stored.updatedAt,
   })
+  assert.ok(stored.updatedAt >= stored.createdAt && stored.updatedAt <= Date.now())
 })
 
 test("a player without a name can't create a game: INVALID_REQUEST, and nothing is counted", async () => {

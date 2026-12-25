@@ -47,7 +47,9 @@ function gameOf(state: GameState, pictures: Record<string, string>): any {
     ownerId: state.players[0].id,
     visibility: "private",
     gameType: "sevenEight",
+    createdAt: 500,
     startedAt: 1000,
+    updatedAt: 2000,
     settings: { hidePicsGameInfo: false, skipLongIntro: true },
     connected: {},
     ...(state.next !== undefined ? { pendingTransition: pendingTransition(state, {}, 0) } : {}),
@@ -207,7 +209,7 @@ test("a player's view stays the same when what they may not know changes", () =>
 
 test("a view never has a role without the right to it, nor any field of the full game", () => {
   const secretKeys: RegExp =
-    /"(drawPile|discardPile|presidentPolicies|chancellorPolicies|policyPeekThreePolicies|sessions|connected)"/
+    /"(drawPile|discardPile|presidentPolicies|chancellorPolicies|policyPeekThreePolicies|sessions|connected|updatedAt)"/
   for (const players of [5, 7, 10]) {
     for (const state of randomGame(players, players)) {
       const views: Views = playerViews(gameOf(state, dealPictures(state.players)))
@@ -253,6 +255,7 @@ test("in a lobby everyone sees the same: who is there", () => {
     status: "waiting",
     electionTracker: 0,
     createdAt: 5,
+    updatedAt: 6,
     connected: { a: true, b: true },
     players: [
       { id: "a", name: "Ann" },
