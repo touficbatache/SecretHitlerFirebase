@@ -25,7 +25,7 @@ export const DATABASE_NODE_USER_GAMES: string = "userGames"
 /** Set once the games from before `userGames` are all in it. */
 export const DATABASE_NODE_USER_GAMES_FILLED: string = "migrations/userGames"
 
-/** What each player chose on the settings page, by player id. The app writes it. */
+/** What each player chose on the settings page, and their nickname, by player id. The app writes it. */
 export const DATABASE_NODE_USERS: string = "users"
 
 /**

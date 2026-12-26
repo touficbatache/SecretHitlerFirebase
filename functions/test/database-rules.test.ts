@@ -277,6 +277,22 @@ test("settings are known switches, true or false", async () => {
   assert.equal(await request("PUT", `${SETTINGS}/hidePicsGameInfo`, "alice", true), 200)
 })
 
+test("a player reads and writes only their own nickname, which is a short text", async () => {
+  const saved: string = "users/frank/nickname"
+  assert.equal(await request("PUT", saved, "frank", "frank"), 200)
+  assert.equal(await request("GET", saved, "frank"), 200)
+  assert.equal(await request("GET", saved, "bob"), 401, "someone else's")
+  assert.equal(await request("PUT", saved, "bob", "bob"), 401)
+  assert.equal(await request("GET", saved, null), 401, "signed out")
+  // The longest that the app accepts: 32 characters that take two units each
+  assert.equal(await request("PUT", saved, "frank", "😀".repeat(32)), 200)
+  for (const wrong of ["", "x".repeat(65), true, 1, { first: "frank" }]) {
+    assert.equal(await request("PUT", saved, "frank", wrong), 401, JSON.stringify(wrong))
+  }
+  const withPriority: object = { ".value": "frank", ".priority": PRIORITY }
+  assert.equal(await request("PUT", saved, "frank", withPriority), 401)
+})
+
 test("an account and its settings can't be a single value", async () => {
   // What the app does, for a player with nothing saved yet: update(settings, { [name]: value })
   assert.equal(
