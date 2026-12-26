@@ -13,10 +13,38 @@ concurrency:
 
 permissions:
   contents: read
+  # To know what a pull request changes, and whether its checks have passed
+  actions: read
+  pull-requests: read
 
 jobs:
+  # Code that a pull request was already tested with isn't tested again once it is merged. If this
+  # job fails, everything runs.
+  what-to-run:
+    name: What has to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.answer.outputs.tests }}
+      deploy: ${{ steps.answer.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: answer
+        run: .github/scripts/what-to-run.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          WORKFLOWS: ci.yml full-games.yml
+
   functions:
     name: Lint and test the functions
+    needs: what-to-run
+    if: ${{ !cancelled() && needs.what-to-run.outputs.tests != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -54,12 +82,17 @@ jobs:
       - name: Tests
         run: npm test
 
-  # Every push to master that passes the tests goes live. See "Continuous deployment" in the README
-  # for the one-time setup.
+  # Every push to master goes live once its code has passed the tests, here or on its pull request.
+  # Unless it only changes documentation. See "Continuous deployment" in the README for the one-time
+  # setup.
   deploy:
     name: Deploy to Firebase
-    needs: functions
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [what-to-run, functions]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+      needs.what-to-run.outputs.deploy != 'false' &&
+      (needs.functions.result == 'success' ||
+      (needs.what-to-run.result == 'success' && needs.what-to-run.outputs.tests == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production

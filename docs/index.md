@@ -6,6 +6,6 @@ has [its own README](../functions/src/engine/README.md).
 
 | File                           | What it contains                                                            |
 | ------------------------------ | --------------------------------------------------------------------------- |
-| [`testing.md`](testing.md)     | Running the tests on a computer, and what they need                         |
+| [`testing.md`](testing.md)     | Running the tests on a computer, and what GitHub runs and when              |
 | [`game-lock.md`](game-lock.md) | Why each game has a lock, its limits, and what `GAME_BUSY` means            |
 | [`hosting.md`](hosting.md)     | Where the API runs, why no instance is kept warm, and the order of a deploy |
