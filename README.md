@@ -97,8 +97,9 @@ This runs the engine tests, then builds the functions, starts the emulators on t
 `functions/.env.local` file also applies to the emulator: make sure it doesn't set `DEV=false`.
 
 `npm run lint` checks the formatting and the lint rules (`npm run lint:fix` fixes what it can). GitHub
-Actions runs the lint and all the tests on every pull request and on `master`
-(`.github/workflows/ci.yml`).
+Actions runs the lint and all the tests on every pull request (`.github/workflows/ci.yml`). After a merge,
+only code that wasn't tested yet is tested again: see "What GitHub runs" in
+[`docs/testing.md`](docs/testing.md).
 
 It also plays full games in real browsers, with the app from
 [SecretHitlerSvelte](https://github.com/touficbatache/SecretHitlerSvelte) against this version of the
@@ -107,8 +108,9 @@ merging. The app's README says how to run these games on your machine.
 
 ## Deploy to production
 
-Every merge to `master` deploys itself: once the tests pass, GitHub Actions deploys the functions,
-then the database security rules, to the Firebase project (`.github/workflows/ci.yml`). The rules
+Every merge to `master` deploys itself, unless it only changes documentation. Once the tests have
+passed, on the pull request or after the merge, GitHub Actions deploys the functions, then the
+database security rules, to the Firebase project (`.github/workflows/ci.yml`). The rules
 come second so that new rules never run with old functions, and stay as they were if the functions
 fail to deploy. The app ([SecretHitlerSvelte](https://github.com/touficbatache/SecretHitlerSvelte))
 deploys the same way from its own repository.

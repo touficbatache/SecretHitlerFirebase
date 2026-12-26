@@ -10,10 +10,39 @@ on:
 
 permissions:
   contents: read
+  # To know what a pull request changes, and whether its checks have passed
+  actions: read
+  pull-requests: read
 
 jobs:
+  # As in ci.yml, except that the app may have changed since the pull request: then the games are
+  # played again.
+  what-to-run:
+    name: What has to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.answer.outputs.tests }}
+      deploy: ${{ steps.answer.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: answer
+        run: .github/scripts/what-to-run.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          WORKFLOWS: full-games.yml
+          OTHER_REPO: touficbatache/SecretHitlerSvelte
+
   full-games:
     name: Against the live app's code
+    needs: what-to-run
+    if: ${{ !cancelled() && needs.what-to-run.outputs.tests != 'false' }}
     uses: touficbatache/SecretHitlerSvelte/.github/workflows/full-game.yml@master
     with:
       server-ref: ${{ github.sha }}
