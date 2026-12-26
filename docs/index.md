@@ -1,0 +1,11 @@
+# Docs
+
+What isn't obvious from the code. The rules for adding to it are in [`AGENTS.md`](../AGENTS.md). How to
+install, run and deploy the API, and its endpoints, are in the [`README`](../README.md). The rules engine
+has [its own README](../functions/src/engine/README.md).
+
+| File                           | What it contains                                                            |
+| ------------------------------ | --------------------------------------------------------------------------- |
+| [`testing.md`](testing.md)     | Running the tests on a computer, and what they need                         |
+| [`game-lock.md`](game-lock.md) | Why each game has a lock, its limits, and what `GAME_BUSY` means            |
+| [`hosting.md`](hosting.md)     | Where the API runs, why no instance is kept warm, and the order of a deploy |
