@@ -50,7 +50,12 @@ Don't change any file before the user's OK. If the plan has to change along the 
    <http://127.0.0.1:5173>. Say which API it talks to: the live one doesn't have the change yet. If there
    is nothing to see, say so.
 3. Do the work, then run the tests of the plan. See [`docs/testing.md`](docs/testing.md).
-4. Finish with a short summary: what changed, what was tested and the results, and what is left.
+4. **Always keep the tests up to date with the change**, in the same commit. Before every push, search
+   the tests for everything the change touches: names, messages, what an endpoint accepts or answers,
+   the rules of the game, for example with `grep -rn "the old text" functions/test`. Update what expects
+   the old version, add a test for what is new, and run the tests you touched. A pull request must never
+   fail because a test still expects the old version.
+5. Finish with a short summary: what changed, what was tested and the results, and what is left.
 
 ## 4. Commit and push: only with an OK
 
