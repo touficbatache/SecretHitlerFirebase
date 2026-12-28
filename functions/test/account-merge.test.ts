@@ -400,6 +400,8 @@ test("a merge leaves the other account nowhere, and changes nothing else", async
   await write("accountMerges/ann", { from: "ben", keep: "both" })
 
   const original: any = await everything()
+  const archivedKey: string = "1700000100002-100002"
+  assert.ok(other.uid in original.archivedViews[archivedKey], "the archived game can be opened")
   assert.deepEqual(await preview(sam, other), {
     outcome: "merge",
     sharedGames: 0,
@@ -439,6 +441,7 @@ test("a merge leaves the other account nowhere, and changes nothing else", async
   for (const node of new Set([...Object.keys(expected), ...Object.keys(merged)])) {
     assert.ok(same(merged[node], expected[node]), `${node}: only the id has changed`)
   }
+  assert.ok(sam.uid in merged.archivedViews[archivedKey])
   assert.deepEqual(
     Object.keys(merged.archivedGames["1700000100002-100002"].players),
     Object.keys(original.archivedGames["1700000100002-100002"].players),

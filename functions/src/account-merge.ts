@@ -400,6 +400,7 @@ async function _gameChanges(
         ]
       : []),
     archivedPath,
+    `${constants.DATABASE_NODE_ARCHIVED_VIEWS}/${key}`,
   ]
   const changes: Record<string, unknown>[] = await Promise.all(
     paths.map(async (path: string) =>

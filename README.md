@@ -197,7 +197,7 @@ Environments, production, Required reviewers).
 
 ## What players can read
 
-The database holds three things about a game:
+The database holds four things about a game:
 
 - `ongoingGames/[GAMECODE]`: the whole game, secrets included (roles, draw pile, hands). Only
   the API can read it, except `connected` (who is online), which the game's players can read.
@@ -210,6 +210,11 @@ The database holds three things about a game:
   started. Every signed-in user can read it, to watch the game live. It has no hand, no ballot
   before the votes are shown, no role before the end, and never `nextGameCode`. It goes away as
   soon as the game is made private.
+- `archivedViews/[CREATED_AT]-[GAMECODE]/[UID]`: once the game is archived (see
+  [Old games](#old-games)), what this account may still see of it, and only that account can read it.
+
+Each view has the game's `key`, `[CREATED_AT]-[GAMECODE]`, with which the app finds the game again once
+it's archived: by then, its code may be another game's.
 
 Every write to a game goes through `commitGame` (`functions/src/game-store.ts`), which rewrites all
 the views, the spectators' included, and each player's entry in `userGames` (see below), in the same
@@ -243,6 +248,15 @@ plays.
 - Any other game moves to `archivedGames/[CREATED_AT]-[GAMECODE]`, exactly as it was. It stays in
   its players' Game history, marked `archived`. Only the API can read the archive: it has all the
   secrets.
+
+An archived game can still be opened, by those who could see it before. In the same write, each player
+gets their own view of it in `archivedViews`: if the game wasn't finished, it still hides what they
+didn't know. If it was, `endedAt` says when it ended. Those who were watching it get a copy of the
+spectators' view. Nobody else can open it, even if it was public.
+
+The app says who is watching: it writes `watchers/[GAMECODE]/[UID]`. The database rules only let an
+account add itself, and only while the game can be watched. Nobody can read the list. Making the game
+private empties it.
 
 A game that a request is working on is skipped, and so is a game without `updatedAt`. To bring a
 game back by hand, copy it from the archive to `ongoingGames/[GAMECODE]` if that code is still free,
