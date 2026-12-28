@@ -5,13 +5,14 @@ import { test } from "node:test"
 import { Action, GameState, legalActions, Rng, seededRng } from "../src/engine"
 import { toEngineState } from "../src/engine-adapter"
 import { decodeGameData } from "../src/handlers/game-data-handler"
-import { playerViews, spectatorView } from "../src/player-views"
+import { archivedViews, playerViews, spectatorView } from "../src/player-views"
 
 import {
   act,
   api,
   ApiResult,
   game,
+  getArchived,
   getGame,
   putGame,
   read,
@@ -33,6 +34,20 @@ async function call(path: string, code: string, as: string, body: object = {}): 
 }
 
 /** The stored views are exactly what the stored game gives, and the game was written once. */
+/** The same for a game that has just ended: it's in the archive, and so are the views. */
+async function checkArchivedViews(code: string, watchers: string[], after: string): Promise<any> {
+  assert.equal(await getGame(code), null, after)
+  assert.equal(await viewsOf(code), null, after)
+  assert.equal(await spectatorViewOf(code), null, after)
+  const { key, game: stored } = await getArchived(code)
+  assert.deepEqual(
+    normal(await read(`archivedViews/${key}`)),
+    normal(archivedViews(decodeGameData(structuredClone(stored)), code, watchers)),
+    after,
+  )
+  return stored
+}
+
 async function checkViews(code: string, rev: number, after: string): Promise<any> {
   const stored: any = await getGame(code)
   assert.equal(stored.rev, rev, `${after}: written once`)
@@ -80,42 +95,50 @@ test("every write from the lobby to the end of a game keeps every player's view 
   await checkViews(code, ++rev, "gus is back")
 
   await call("startGame", code, "ann", { hidePicsGameInfo: false, skipLongIntro: true })
+  await write(`watchers/${code}/zoe`, true)
   let stored: any = await checkViews(code, ++rev, "startGame")
   assert.equal((await spectatorViewOf(code)).status, "settingUp")
 
   const rng: Rng = seededRng(5)
   for (let move: number = 0; stored.status !== "gameEnded"; move++) {
     assert.ok(move < 600, "the game never ends")
+    let what: string
     if (stored.pendingTransition !== undefined) {
       // Skip the pause
       await write(`ongoingGames/${code}/pendingTransition/at`, Date.now() - 1)
-      await call("advance", code, "ann")
-      stored = await checkViews(code, ++rev, `advance from ${stored.subStatus}`)
-      continue
+      const res: ApiResult = await api("advance", { code }, { as: "ann" })
+      assert.ok([undefined, "GAME_NOT_FOUND"].includes(res.error), res.body)
+      what = `advance from ${stored.subStatus}`
+    } else {
+      const state: GameState = toEngineState(decodeGameData(stored))
+      const legal: Action[] = legalActions(state)
+      const { by, ...action } = legal[Math.floor(rng() * legal.length)] as any
+      const res: ApiResult = await act(code, action, { as: by, actionId: `move-${move}` })
+      assert.equal(res.status, 200, `${JSON.stringify(action)}: ${res.body}`)
+      what = `${action.type} in ${stored.subStatus}`
     }
-    const state: GameState = toEngineState(decodeGameData(stored))
-    const legal: Action[] = legalActions(state)
-    const { by, ...action } = legal[Math.floor(rng() * legal.length)] as any
-    const res: ApiResult = await act(code, action, { as: by, actionId: `move-${move}` })
-    assert.equal(res.status, 200, `${JSON.stringify(action)}: ${res.body}`)
-    stored = await checkViews(code, ++rev, `${action.type} in ${stored.subStatus}`)
+    rev++
+    stored =
+      (await getGame(code)) !== null
+        ? await checkViews(code, rev, what)
+        : await checkArchivedViews(code, ["zoe"], what)
   }
-  const views: any = await viewsOf(code)
-  for (const player of PLAYERS) {
+  assert.equal(stored.rev, rev)
+  const { key } = await getArchived(code)
+  const views: any = await read(`archivedViews/${key}`)
+  for (const player of [...PLAYERS, "zoe"]) {
     assert.ok(
       Object.values(views[player].players).every((p: any) => p.role !== undefined),
       "everyone's role shows at the end",
     )
+    assert.equal(views[player].endedAt, stored.updatedAt)
   }
 
   // The players go on to a private lobby: spectators don't get its code
-  await call("playAgain", code, "ann")
-  await checkViews(code, ++rev, "playAgain")
-  assert.match((await viewsOf(code)).ben.nextGameCode, /^\d{6}$/)
-  const watched: any = await spectatorViewOf(code)
-  assert.equal(watched.rev, rev)
-  assert.equal(watched.status, "gameEnded")
-  assert.equal(watched.nextGameCode, undefined)
+  await call("playAgain", code, "ann", { id: key })
+  const next: any = await read(`archivedViews/${key}`)
+  for (const player of PLAYERS) assert.match(next[player].nextGameCode, /^\d{6}$/)
+  assert.equal(next.zoe.nextGameCode, undefined)
 })
 
 test("a game can be watched only while it's public, from the moment that is set", async () => {

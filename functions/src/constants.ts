@@ -52,6 +52,9 @@ export const DATABASE_NODE_CREATED_AT: string = "createdAt"
 export const DATABASE_NODE_STARTED_AT: string = "startedAt"
 /** When the game was last written, on the server's clock. */
 export const DATABASE_NODE_UPDATED_AT: string = "updatedAt"
+/** Only in what is left of a lobby that was closed by itself: when, and why. */
+export const DATABASE_NODE_CLOSED_AT: string = "closedAt"
+export const DATABASE_NODE_CLOSED_REASON: string = "reason"
 /** Only in the views of an archived game that was finished: when it ended. */
 export const DATABASE_NODE_ENDED_AT: string = "endedAt"
 export const DATABASE_NODE_PLAYERS: string = "players"

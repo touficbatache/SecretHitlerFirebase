@@ -17,9 +17,11 @@ import {
 import { sendError, sendInternalError, sendRuleError } from "./errors"
 import { cleanUpOldGames } from "./game-cleanup"
 import { claimGameCode, recordGameCreation } from "./game-creation"
-import { closeLobby, commitGame, withChanges } from "./game-store"
-import { getGameData } from "./handlers/game-data-handler"
-import { GameLockContext } from "./handlers/game-lock"
+import { playerIds } from "./game-index"
+import { archiveGame, closeLobby, commitGame, withChanges } from "./game-store"
+import { scheduleGameCheck } from "./game-tasks"
+import { getGameData, releaseLockBeforeResponding } from "./handlers/game-data-handler"
+import { acquireGameLock, assertLockHeld, GameLock, GameLockContext } from "./handlers/game-lock"
 import { ChamberStatus, GameVisibility } from "./objects"
 import { handleCreated, handleSuccess, secureRandom } from "./utils"
 
@@ -77,16 +79,90 @@ async function _createLobby(res: Response, previousCode?: string): Promise<strin
     sendError(res, "INTERNAL", "No free game code found")
     return undefined
   }
-  // The owner's view. If this fails, the next request on the game makes it (playerViewsHandler).
-  await commitGame(undefined, gameCode, game, {})
+  await Promise.all([
+    // The owner's view. If this fails, the next request on the game makes it (playerViewsHandler).
+    commitGame(undefined, gameCode, game, {}),
+    scheduleGameCheck({
+      code: gameCode,
+      createdAt: game[constants.DATABASE_NODE_CREATED_AT] as number,
+    }),
+  ])
   return gameCode
 }
 
 /**
- * POST /playAgain { code }: the lobby that follows a finished game, for the app to join with
+ * POST /playAgain { code, id }: the lobby that follows a finished game, for the app to join with
  * /joinGame. The first player to ask creates it, and owns it. The others get the same code: this
  * runs under the finished game's lock, so even simultaneous calls agree on one lobby.
+ *
+ * A finished game is archived at once, so its `id` finds it (the `key` in the players' views). This
+ * runs before the code is used, which may be another game's by now. Without an id, or for a game
+ * that isn't archived, the request goes on to `playAgain`.
  */
+export async function playAgainArchived(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { id } = req.body
+    if (typeof id !== "string" || !ARCHIVED_GAME_ID.test(id)) return next()
+    const gameRef: Reference = admin
+      .database()
+      .ref(`${constants.DATABASE_NODE_ARCHIVED_GAMES}/${id}`)
+    const game: any = (await gameRef.get()).val()
+    if (game === null) return next()
+
+    const players: string[] = playerIds(game)
+    if (!isSimulated(res) && !players.includes(res.locals.uid)) {
+      sendError(res, "NOT_IN_GAME")
+      return
+    }
+    if (game[constants.DATABASE_NODE_STATUS] !== ChamberStatus[ChamberStatus.gameEnded]) {
+      sendError(res, "WRONG_PHASE", "The game isn't over")
+      return
+    }
+
+    // By id: its code may be locked for another game
+    const acquired: GameLock | undefined = await acquireGameLock(id)
+    if (acquired === undefined) {
+      sendError(res, "GAME_BUSY")
+      return
+    }
+    const lock: GameLockContext = { gameCode: id, ...acquired }
+    releaseLockBeforeResponding(res, lock)
+
+    const nextCode: string | undefined = (
+      await gameRef.child(constants.DATABASE_NODE_NEXT_GAME_CODE).get()
+    ).val()
+    await _sendNextLobby(res, id.split("-")[1], nextCode ?? undefined, async (code: string) => {
+      const viewsPath: string = `${constants.DATABASE_NODE_ARCHIVED_VIEWS}/${id}`
+      const views: any = (await admin.database().ref(viewsPath).get()).val() ?? {}
+      assertLockHeld(lock)
+      await admin
+        .database()
+        .ref()
+        .update(
+          Object.fromEntries(
+            [
+              `${constants.DATABASE_NODE_ARCHIVED_GAMES}/${id}`,
+              // Not those who only watched
+              ...players
+                .filter((player: string) => player in views)
+                .map((player: string) => `${viewsPath}/${player}`),
+            ].map((path: string) => [`${path}/${constants.DATABASE_NODE_NEXT_GAME_CODE}`, code]),
+          ),
+        )
+    })
+  } catch (err) {
+    sendInternalError(res, err)
+  }
+}
+
+/** As in the players' views: when the game was created, and its code (see gameKey). */
+const ARCHIVED_GAME_ID: RegExp = /^\d{1,16}-\d{6}$/
+
+/** /playAgain for a finished game that isn't archived yet. */
 export async function playAgain(req: Request, res: Response): Promise<void> {
   try {
     const { gameLock, gameCode, gameData } = res.locals
@@ -97,21 +173,36 @@ export async function playAgain(req: Request, res: Response): Promise<void> {
     }
 
     const nextCode: string | undefined = gameData[constants.DATABASE_NODE_NEXT_GAME_CODE]
-    if (nextCode !== undefined && (await _isNextGame(nextCode, gameCode))) {
-      handleSuccess(res, { code: nextCode })
-      return
-    }
-
-    const createdCode: string | undefined = await _createLobby(res, gameCode)
-    if (createdCode === undefined) return
-    // Also tells the other players, through their views
-    await commitGame(gameLock, gameCode, gameData, {
-      [constants.DATABASE_NODE_NEXT_GAME_CODE]: createdCode,
-    })
-    handleSuccess(res, { code: createdCode })
+    await _sendNextLobby(res, gameCode, nextCode, (createdCode: string) =>
+      commitGame(gameLock, gameCode, gameData, {
+        [constants.DATABASE_NODE_NEXT_GAME_CODE]: createdCode,
+      }),
+    )
   } catch (err) {
     sendInternalError(res, err)
   }
+}
+
+/**
+ * Answers with the lobby that follows a finished game, made now unless there is one. Runs while
+ * holding that game's lock.
+ *
+ * @param save remembers the new lobby in the game, and tells the other players through their views.
+ */
+async function _sendNextLobby(
+  res: Response,
+  gameCode: string,
+  nextCode: string | undefined,
+  save: (createdCode: string) => Promise<void>,
+): Promise<void> {
+  if (nextCode !== undefined && (await _isNextGame(nextCode, gameCode))) {
+    handleSuccess(res, { code: nextCode })
+    return
+  }
+  const createdCode: string | undefined = await _createLobby(res, gameCode)
+  if (createdCode === undefined) return
+  await save(createdCode)
+  handleSuccess(res, { code: createdCode })
 }
 
 /**
@@ -650,6 +741,19 @@ async function _save(
     gameData[constants.DATABASE_NODE_SETTINGS],
   )
   await commitGame(lock, gameCode, gameData, changes, extra)
+  if (after.phase.name === "gameOver") await _archiveFinishedGame(lock, gameCode)
+}
+
+/**
+ * Archives a game that has just ended. Not in the write of its last move: that one counts even if
+ * this fails. The game's task then archives it later (see game-tasks.ts).
+ */
+async function _archiveFinishedGame(lock: GameLockContext, gameCode: string): Promise<void> {
+  try {
+    await archiveGame(lock, gameCode, await _gameRef(gameCode).get())
+  } catch (err) {
+    console.error("Archiving a finished game failed", err)
+  }
 }
 
 /**

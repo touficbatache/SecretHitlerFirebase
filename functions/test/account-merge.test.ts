@@ -995,6 +995,11 @@ test("a game the other account starts during the merge is never lost with it", a
   beforeLocks(t, async (name: string) => {
     if (name === "160001" && step === "before the locks") await start()
   })
+  // Left the day before, and not a lobby any more: the next new game would close it
+  const leave: (code: string | undefined) => Promise<void> = async (code: string | undefined) => {
+    await write(`ongoingGames/${code}/startedAt`, hoursAgo(26))
+    await write(`ongoingGames/${code}/updatedAt`, hoursAgo(25))
+  }
   aroundUpdates(t, async (_: string[], update: () => Promise<void>) => {
     if (step === "before the write") await start()
     await update()
@@ -1009,7 +1014,7 @@ test("a game the other account starts during the merge is never lost with it", a
   const codes: string[] = ["160001", ...(await codesOf(other)).slice(0, 1)]
   for (const when of ["before the write", "after it"] as const) {
     assert.deepEqual(await merge(sam, other, "both"), [409, "UNFINISHED_GAME"], "that game is seen")
-    await write(`ongoingGames/${codes.at(-1)}/updatedAt`, hoursAgo(25))
+    await leave(codes.at(-1))
     step = when
     assert.deepEqual(await merge(sam, other, "both"), [409, "GAME_BUSY"], when)
     assert.equal(step, undefined)
@@ -1020,7 +1025,7 @@ test("a game the other account starts during the merge is never lost with it", a
     codes.push(...left)
   }
 
-  await write(`ongoingGames/${codes.at(-1)}/updatedAt`, hoursAgo(25))
+  await leave(codes.at(-1))
   assert.deepEqual(await merge(sam, other, "both"), {})
   assert.equal(await exists(other), false)
   assert.deepEqual((await codesOf(sam)).sort(), [...codes].sort())

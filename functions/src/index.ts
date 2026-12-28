@@ -10,6 +10,7 @@ import * as admin from "firebase-admin"
 import * as functions from "firebase-functions"
 
 import { isDevMode } from "./dev-mode"
+import { wakeGame } from "./game-tasks"
 import { routesConfig } from "./routes-config"
 
 if (process.env.DEV === "true" && !isDevMode()) {
@@ -55,3 +56,6 @@ export const api: functions.https.HttpsFunction = functions.https.onRequest(
   { region: ["europe-west1", "us-central1"] },
   app,
 )
+
+/** Closes the lobbies and archives the games that everyone left (see game-tasks.ts). */
+export { wakeGame }
