@@ -17,8 +17,13 @@ export const DATABASE_NODE_PLAYER_VIEWS: string = "playerViews"
 /** What anyone may see of a public game that has started, by game code (see player-views.ts). */
 export const DATABASE_NODE_SPECTATOR_VIEWS: string = "spectatorViews"
 
+/** Who watches a public game, by game code and account id. The app writes it. */
+export const DATABASE_NODE_WATCHERS: string = "watchers"
+
 /** Copies of old started games, by creation time and code (see game-cleanup.ts). */
 export const DATABASE_NODE_ARCHIVED_GAMES: string = "archivedGames"
+/** What each player and watcher may see of an archived game, by the same key and account id. */
+export const DATABASE_NODE_ARCHIVED_VIEWS: string = "archivedViews"
 
 /** What the Game history page shows, by player id (see game-index.ts). */
 export const DATABASE_NODE_USER_GAMES: string = "userGames"
@@ -47,6 +52,8 @@ export const DATABASE_NODE_CREATED_AT: string = "createdAt"
 export const DATABASE_NODE_STARTED_AT: string = "startedAt"
 /** When the game was last written, on the server's clock. */
 export const DATABASE_NODE_UPDATED_AT: string = "updatedAt"
+/** Only in the views of an archived game that was finished: when it ended. */
+export const DATABASE_NODE_ENDED_AT: string = "endedAt"
 export const DATABASE_NODE_PLAYERS: string = "players"
 export const DATABASE_NODE_CONNECTED: string = "connected"
 export const DATABASE_NODE_GAME_TYPE: string = "gameType"

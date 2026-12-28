@@ -45,7 +45,8 @@ after(async () => {
 /** Without the games that the other test files leave behind. */
 beforeEach(async () => {
   const nodes: string[] = ["ongoingGames", "archivedGames", "gameLocks", "userGames"]
-  for (const node of [...nodes, "playerViews", "spectatorViews", "actionReceipts"]) {
+  const views: string[] = ["playerViews", "spectatorViews", "archivedViews", "watchers"]
+  for (const node of [...nodes, ...views, "actionReceipts"]) {
     await write(node, null)
   }
   await write("migrations/userGames", true)
@@ -121,6 +122,10 @@ test("an old started game is archived whole, and its code can be used again", as
   assert.equal(original.players[0][".priority"], 7)
   const { createdAt } = await getGame(code)
   const [before] = await historyOf("randId4")
+  // A player may have watched their own game
+  await write(`watchers/${code}`, { zoe: true, randId4: true })
+  const seen: any = await read(`playerViews/${code}`)
+  const watched: any = await read(`spectatorViews/${code}`)
 
   await newGame()
 
@@ -128,8 +133,12 @@ test("an old started game is archived whole, and its code can be used again", as
   assert.equal(await getGame(code), null)
   assert.equal(await read(`playerViews/${code}`), null)
   assert.equal(await read(`spectatorViews/${code}`), null)
+  assert.equal(await read(`watchers/${code}`), null)
   assert.equal(await read(`actionReceipts/${code}`), null)
   assert.equal(await lockOf(code), null)
+  // Each still sees what they knew
+  assert.equal(seen.randId4.key, `${createdAt}-${code}`)
+  assert.deepEqual(await read(`archivedViews/${createdAt}-${code}`), { ...seen, zoe: watched })
   for (const player of PLAYERS) {
     assert.deepEqual(await historyOf(player), [{ ...before, archived: true }], player)
   }
@@ -168,6 +177,12 @@ test("finished games are archived, and so are games in a state nobody knows", as
     "1000-990012",
   ])
   for (const code of Object.keys(states)) assert.equal(await getGame(code), null, code)
+  const over: any = await read("archivedViews/1000-990010")
+  assert.deepEqual(Object.keys(over).sort(), PLAYERS)
+  for (const view of Object.values<any>(over)) {
+    assert.equal(view.endedAt, (await read("archivedGames/1000-990010")).updatedAt)
+    assert.ok(view.players.every((player: any) => player.role !== undefined))
+  }
   // Even an entry that was missing says all the page needs
   assert.deepEqual(
     (await historyOf("randId1")).find((info: any) => info.code === "990010"),

@@ -27,8 +27,8 @@ import {
   toDatabase,
   toEngineState,
 } from "../../src/engine-adapter"
-import { withChanges } from "../../src/game-store"
-import { playerViews, spectatorView } from "../../src/player-views"
+import { archiveChanges, withChanges } from "../../src/game-store"
+import { archivedViews, playerViews, spectatorView } from "../../src/player-views"
 
 type Views = Record<string, any>
 
@@ -460,4 +460,50 @@ test("the changes saved to a game and the game its views are made from are the s
       before = after
     }
   }
+})
+
+test("an archived game that wasn't finished still hides what each player didn't know", () => {
+  let hidden: number = 0
+  for (const state of randomGame(7, 3)) {
+    const stored: any = gameOf(state, dealPictures(state.players))
+    const views: Views = archivedViews(stored, "123456", ["zoe"])
+    const live: Views = playerViews(stored, "123456")
+    const isOver: boolean = state.phase.name === "gameOver"
+    assert.deepEqual(Object.keys(views).sort(), Object.keys(live).sort(), "zoe: it's private")
+    for (const [id, view] of Object.entries(views)) {
+      const kept: any = { ...live[id] }
+      delete kept.pendingTransition
+      assert.deepEqual(view, isOver ? { ...kept, endedAt: 2000 } : kept, state.phase.name)
+      assert.equal(view.key, "500-123456")
+      if (view.players.some((player: any) => player.role === undefined)) hidden++
+    }
+  }
+  assert.ok(hidden > 0)
+})
+
+test("those who watched an archived game get what they saw, and a player their own view", () => {
+  const [state]: GameState[] = [...randomGame(7, 3)]
+  const stored: any = publicGame(state, dealPictures(state.players))
+  const views: Views = archivedViews(stored, "123456", ["zoe", "p1"])
+  const watched: any = spectatorView(stored, "123456")
+  delete watched.pendingTransition
+  assert.deepEqual(views.zoe, watched)
+  assert.ok(views.p1.players.find((player: any) => player.id === "p1").role)
+  assert.equal(Object.keys(views).length, 8)
+})
+
+test("a damaged game is archived all the same, without views", (t: TestContext) => {
+  t.mock.method(console, "error", () => undefined)
+  const game: any = {
+    createdAt: 5,
+    startedAt: 6,
+    status: "election",
+    subStatus: "nobody knows",
+    players: { a: { id: "a" } },
+  }
+  const changes: Record<string, unknown> = archiveChanges("123456", game, "the copy", { zoe: true })
+  assert.equal(changes["archivedGames/5-123456"], "the copy")
+  assert.equal(changes["ongoingGames/123456"], null)
+  assert.equal(changes["watchers/123456"], null)
+  assert.deepEqual(changes["archivedViews/5-123456"], {})
 })

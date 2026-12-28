@@ -159,6 +159,40 @@ test("anyone signed in can watch a public game, and nobody can list or write the
   }
 })
 
+test("a spectator adds only themselves to those who watch, while there is something to watch", async () => {
+  assert.equal(await request("PUT", "spectatorViews/444444", "admin", { rev: 1 }), 200)
+  const watcher: string = "watchers/444444/mallory"
+  assert.equal(await request("PUT", watcher, "alice", true), 401, "someone else")
+  assert.equal(await request("PUT", watcher, null, true), 401, "signed out")
+  for (const value of [false, "x".repeat(1000), { a: 1 }, { ".value": true, ".priority": 1 }]) {
+    assert.equal(await request("PUT", watcher, "mallory", value), 401, JSON.stringify(value))
+  }
+  assert.equal(await request("PUT", "watchers/444444", "mallory", { mallory: true }), 401)
+  assert.equal(await request("PUT", watcher, "mallory", true), 200)
+  assert.equal(await stored(watcher), true)
+  for (const uid of ["alice", "mallory", null]) {
+    assert.equal(await request("GET", "watchers/444444", uid), 401, `${uid}: who watches`)
+    assert.equal(await request("GET", "watchers", uid), 401)
+  }
+  // Private again, or a code without a game
+  assert.equal(await request("DELETE", "spectatorViews/444444", "admin"), 200)
+  assert.equal(await request("PUT", "watchers/444444/alice", "alice", true), 401)
+})
+
+test("only those who were there can read an archived game, each their own view", async () => {
+  const views: string = "archivedViews/1000-111111"
+  assert.equal(await request("PUT", views, "admin", { alice: { rev: 1 }, bob: { rev: 1 } }), 200)
+  assert.equal(await request("GET", `${views}/alice`, "alice"), 200)
+  assert.equal(await request("GET", `${views}/bob`, "alice"), 401, "someone else's")
+  assert.equal(await request("GET", `${views}/alice`, null), 401, "signed out")
+  for (const uid of ["alice", "mallory", null]) {
+    assert.equal(await request("GET", views, uid), 401, `${uid}: everyone's`)
+    assert.equal(await request("GET", "archivedViews", uid), 401, `${uid}: every game's`)
+    assert.equal(await request("PUT", `${views}/${uid ?? "alice"}`, uid, { rev: 2 }), 401)
+    assert.equal(await request("DELETE", `${views}/alice`, uid), 401)
+  }
+})
+
 test("players can't touch the game locks", async () => {
   assert.equal(await request("GET", "gameLocks/111111", "alice"), 401)
   assert.equal(await request("PUT", "gameLocks/111111", "alice", { token: "x", expiresAt: 0 }), 401)

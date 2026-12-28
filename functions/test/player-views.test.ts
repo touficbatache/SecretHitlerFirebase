@@ -39,8 +39,8 @@ async function checkViews(code: string, rev: number, after: string): Promise<any
   const views: any = await viewsOf(code)
   // Through JSON, as the database gives lists back: an object with number keys may be a list
   const decoded: any = decodeGameData(structuredClone(stored))
-  assert.deepEqual(normal(views), normal(playerViews(decoded)), after)
-  assert.deepEqual(normal(await spectatorViewOf(code)), normal(spectatorView(decoded)), after)
+  assert.deepEqual(normal(views), normal(playerViews(decoded, code)), after)
+  assert.deepEqual(normal(await spectatorViewOf(code)), normal(spectatorView(decoded, code)), after)
   return stored
 }
 

@@ -9,11 +9,15 @@
  * in the views of the players who know it.
  *
  * A public game also has one view for everyone who watches it (`spectatorViews/<code>`).
+ *
+ * Once a game is archived, its views are kept in `archivedViews/<key>/<uid>`: each player's own, and
+ * a copy of the spectators' for each account that watched it.
  */
 import * as constants from "./constants"
 import { PlayerInfo, PlayerView, Policy, PublicSession, Role, rules, viewFor } from "./engine"
 import { csv, hasStarted, phaseFields, toEngineState } from "./engine-adapter"
-import { GameVisibility } from "./objects"
+import { gameKey } from "./game-index"
+import { ChamberStatus, GameVisibility } from "./objects"
 
 /**
  * Who a spectator is for the rules engine, which compares ids: nobody. Player ids are keys in the
@@ -27,6 +31,8 @@ export const PLAYER_VIEW_SCHEMA: number = 1
 
 /** The facts about a game that every player may know, and that the rules engine doesn't have. */
 interface Table {
+  /** The game's key once it's archived, for the app to find it there. Undefined in some tests. */
+  key: string | undefined
   rev: number
   ownerId: string
   visibility: string
@@ -50,9 +56,9 @@ type StoredView = Record<string, unknown>
 /**
  * Every player's view of a game, by player id. `game` is the game as `getGameData` returns it.
  */
-export function playerViews(game: any): Record<string, StoredView> {
+export function playerViews(game: any, gameCode?: string): Record<string, StoredView> {
   const players: any[] = game[constants.DATABASE_NODE_PLAYERS] ?? []
-  const table: Table = _table(game, players)
+  const table: Table = _table(game, players, gameCode)
   const ids: string[] = players.map((player: any) => player[constants.DATABASE_NODE_ID])
 
   if (!hasStarted(game)) {
@@ -78,12 +84,12 @@ export function playerViews(game: any): Record<string, StoredView> {
  * Part of every write to a game, so it never throws: at worst nobody can watch, but the players
  * can still play.
  */
-export function spectatorView(game: any): StoredView | null {
+export function spectatorView(game: any, gameCode?: string): StoredView | null {
   if (game[constants.DATABASE_NODE_VISIBILITY] !== GameVisibility.PUBLIC || !hasStarted(game)) {
     return null
   }
   try {
-    const table: Table = _table(game, game[constants.DATABASE_NODE_PLAYERS] ?? [])
+    const table: Table = _table(game, game[constants.DATABASE_NODE_PLAYERS] ?? [], gameCode)
     return _encode(viewFor(toEngineState(game), SPECTATOR_ID), {
       ...table,
       nextGameCode: undefined,
@@ -94,12 +100,59 @@ export function spectatorView(game: any): StoredView | null {
   }
 }
 
-function _table(game: any, players: any[]): Table {
+/**
+ * What is kept of these views once the game is archived, by account id. A game that stopped before
+ * its end still hides from each player what they didn't know.
+ *
+ * Never throws: a damaged game is archived without views, and can't be opened.
+ *
+ * @param watchers the accounts that watched the game. They get nothing if it isn't public.
+ */
+export function archivedViews(
+  game: any,
+  gameCode: string,
+  watchers: string[],
+): Record<string, StoredView> {
+  try {
+    const forWatchers: StoredView | null = spectatorView(game, gameCode)
+    const views: Record<string, StoredView> = {
+      ...(forWatchers !== null
+        ? Object.fromEntries(watchers.map((id: string) => [id, forWatchers]))
+        : {}),
+      // After the watchers: a player may have watched their own game
+      ...playerViews(game, gameCode),
+    }
+    const isOver: boolean =
+      game[constants.DATABASE_NODE_STATUS] === ChamberStatus[ChamberStatus.gameEnded]
+    return Object.fromEntries(
+      Object.entries(views)
+        // A damaged game may have ids that can't be part of a database path
+        .filter(([id]: [string, StoredView]) => /^[^.#$/[\]]+$/.test(id))
+        .map(([id, view]: [string, StoredView]) => [
+          id,
+          _stored({
+            ...view,
+            // Nothing moves an archived game on
+            [constants.DATABASE_NODE_PENDING_TRANSITION]: undefined,
+            [constants.DATABASE_NODE_ENDED_AT]: isOver
+              ? game[constants.DATABASE_NODE_UPDATED_AT]
+              : undefined,
+          }),
+        ]),
+    )
+  } catch (err: any) {
+    console.error("Making the views of an archived game failed", err)
+    return {}
+  }
+}
+
+function _table(game: any, players: any[], gameCode: string | undefined): Table {
   const byId: (field: string) => Record<string, string> = (field: string) =>
     Object.fromEntries(
       players.map((player: any) => [player[constants.DATABASE_NODE_ID], player[field]]),
     )
   return {
+    key: gameCode === undefined ? undefined : gameKey(gameCode, game),
     rev: game[constants.DATABASE_NODE_REV] ?? 0,
     ownerId: game[constants.DATABASE_NODE_OWNER_ID],
     visibility: game[constants.DATABASE_NODE_VISIBILITY],
@@ -117,6 +170,7 @@ function _table(game: any, players: any[]): Table {
 function _tableFields(table: Table): StoredView {
   return {
     schema: PLAYER_VIEW_SCHEMA,
+    key: table.key,
     [constants.DATABASE_NODE_REV]: table.rev,
     [constants.DATABASE_NODE_OWNER_ID]: table.ownerId,
     [constants.DATABASE_NODE_VISIBILITY]: table.visibility,
