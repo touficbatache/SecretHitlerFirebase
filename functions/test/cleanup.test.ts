@@ -180,6 +180,7 @@ test("finished games are archived, and so are games in a state nobody knows", as
       status: "gameEnded",
       subStatus: "gameEnded_fascist",
       archived: true,
+      team: "fascist",
     },
   )
 })

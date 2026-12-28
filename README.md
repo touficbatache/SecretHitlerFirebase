@@ -223,6 +223,10 @@ Never store a secret where a database rule lets players or spectators read.
 player's games. Only the API reads it (`/getGamesForSelf`), so opening the page doesn't download
 every game (`functions/src/game-index.ts`).
 
+In a finished game, it also holds the player's own `team`, with which the app counts their wins:
+`liberal`, `fascist` (Hitler too), or `unknown` if the game doesn't say. The games that ended before
+this was added get it the first time their player's list is read.
+
 The games from before this list are added to it by the first call to `/getGamesForSelf`, which then
 sets `migrations/userGames`. Until that is set, every call still reads all the games. If the
 functions are ever rolled back to a version without the list and then deployed again, delete

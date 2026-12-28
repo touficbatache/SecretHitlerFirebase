@@ -432,6 +432,10 @@ test("a merge leaves the other account nowhere, and changes nothing else", async
     ...original.userGames[other.uid],
   }
   expected.accountMerges = { ann: { from: "ben", keep: "both" } }
+  assert.ok(
+    Object.values(original.userGames[other.uid]).some((entry: any) => entry.team !== undefined),
+    "with the team of each finished game, so that the wins of both add up",
+  )
   for (const node of new Set([...Object.keys(expected), ...Object.keys(merged)])) {
     assert.ok(same(merged[node], expected[node]), `${node}: only the id has changed`)
   }
