@@ -32,6 +32,29 @@ test("each player gets an entry with what the history page shows, and nothing el
   })
 })
 
+test("once a game is over, each player's entry has their own team, and never before", () => {
+  const game: Record<string, unknown> = {
+    ...lobby,
+    status: "presidentialPower",
+    players: [
+      { id: "a", role: "hitler" },
+      { id: "b", role: "fascist" },
+      { id: "c", role: "liberal", isExecuted: true },
+      { id: "d" },
+    ],
+  }
+  const teams: (changes: Record<string, unknown>) => unknown[] = (
+    changes: Record<string, unknown>,
+  ) =>
+    ["a", "b", "c", "d"].map((id: string) => (changes[`userGames/${id}/1000-123456`] as any).team)
+  assert.deepEqual(teams(indexChanges("123456", {}, game)), Array(4).fill(undefined))
+
+  const over: object = { ...game, status: "gameEnded", subStatus: "gameEnded_liberal" }
+  const expected: string[] = ["fascist", "fascist", "liberal", "unknown"]
+  assert.deepEqual(teams(indexChanges("123456", game, over)), expected)
+  assert.deepEqual(teams(archivedIndexChanges("123456", over)), expected)
+})
+
 test("players who leave lose their entry", () => {
   const alone: object = { ...lobby, players: [{ id: "a", name: "Ann" }] }
   const changes: Record<string, unknown> = indexChanges("123456", lobby, alone)

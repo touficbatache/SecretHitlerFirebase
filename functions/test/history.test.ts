@@ -115,10 +115,14 @@ test("a game that ends shows how it ended to all its players, executed ones incl
     (await act(code, { type: "usePower", targetId: "randId0" }, { as: "randId1" })).status,
     200,
   )
-  for (const player of ["randId0", "randId6"]) {
+  for (const [player, team] of [
+    ["randId0", "fascist"],
+    ["randId6", "liberal"],
+  ]) {
     const [info] = await historyOf(player)
     assert.equal(info.status, "gameEnded")
     assert.equal(info.subStatus, "gameEnded_liberal")
+    assert.equal(info.team, team)
   }
 })
 
@@ -143,6 +147,57 @@ test("a closed lobby leaves everyone's history, and its code can be used again",
   )
 })
 
+test("the games that ended before entries had a team get it once, wherever they are", async (t: TestContext) => {
+  await write(FILLED, true)
+  const entry: (code: string, createdAt: number, extra?: object) => object = (
+    code: string,
+    createdAt: number,
+    extra: object = {},
+  ) => ({ code, createdAt, rev: 3, playerCount: 7, visibility: "private", ...ended, ...extra })
+  await putGame("980030", game({ ...ended, createdAt: 1000 }))
+  await write("archivedGames/2000-980031", game({ ...ended, createdAt: 2000 }))
+  // This code is another game's by now
+  await putGame("980031", game({ ...started, createdAt: 9000 }, 7, { 1: { role: "liberal" } }))
+  await write("userGames/randId1", {
+    "1000-980030": entry("980030", 1000),
+    "2000-980031": entry("980031", 2000, { archived: true }),
+    "3000-980032": entry("980032", 3000),
+    "4000-980033": entry("980033", 4000, started),
+  })
+  const teams: () => Promise<unknown[]> = async () =>
+    (await historyOf("randId1")).map((info: any) => info.team)
+
+  // The newest first: still being played, nowhere to be found, archived, still there
+  const expected: unknown[] = [undefined, "unknown", "fascist", "fascist"]
+  assert.deepEqual(await teams(), expected)
+  assert.deepEqual(await read("userGames/randId1/2000-980031"), {
+    ...entry("980031", 2000, { archived: true }),
+    team: "fascist",
+  })
+
+  // The games aren't read again
+  await write("ongoingGames/980030/players/1/role", "liberal")
+  assert.deepEqual(await teams(), expected)
+
+  // One that can't be read leaves the others alone, and is tried again
+  await write("userGames/randId1/1000-980030/team", null)
+  t.mock.method(console, "error", () => undefined)
+  const real: typeof admin.database.prototype.ref = admin.database().ref
+  const database: admin.database.Database = admin.database()
+  database.ref = ((path: string) => {
+    if (path === "ongoingGames") throw new Error("disconnect")
+    return real.call(database, path)
+  }) as typeof real
+  t.after(() => (database.ref = real))
+  const failed: any[] = await gamesOfPlayer("randId1")
+  assert.deepEqual(
+    failed.map((info: any) => info.team),
+    [undefined, "unknown", "fascist", undefined],
+  )
+  database.ref = real
+  assert.deepEqual(await teams(), [undefined, "unknown", "fascist", "liberal"])
+})
+
 /** Games written straight in the format from before the index. */
 async function putOldGames(): Promise<void> {
   await putGame("980010", game({ ...oldLobby, createdAt: 1000, connected: { randId0: true } }, 2))
@@ -162,7 +217,7 @@ test("the first call shows the games from before the index, and adds them to it"
   const { status, subStatus } = started
   const expected: object[] = [
     { ...playing, visibility: "private", playerCount: 7, status, subStatus },
-    { ...over, visibility: "private", playerCount: 5 },
+    { ...over, visibility: "private", playerCount: 5, team: "fascist" },
     { ...lobby, visibility: "private", playerCount: 2 },
   ]
   assert.deepEqual(await historyOf("randId1"), expected, "from every game")

@@ -5,6 +5,10 @@
  *
  * Every write to a game rewrites its entries in full (see commitGame), so they can't drift away
  * from it. The database rules grant clients no access to this node: the API reads it for them.
+ *
+ * Once a game is over, each player's entry also has their own `team`: with the winner, which is in
+ * `subStatus`, the app counts their wins. The entries from before that get it when their player's
+ * list is read (see _addTeams).
  */
 import * as admin from "firebase-admin"
 
@@ -13,6 +17,9 @@ import { acquireGameLock, assertLockHeld, GameLock, releaseGameLock } from "./ha
 import { ChamberStatus, ChamberSubStatus, GameVisibility } from "./objects"
 
 import Reference = admin.database.Reference
+
+/** "unknown" if the game doesn't say, such as a damaged one. */
+export type Team = "liberal" | "fascist" | "unknown"
 
 export interface GameInfo {
   code: string
@@ -24,12 +31,14 @@ export interface GameInfo {
   subStatus: ChamberSubStatus
   /** True once the game is no longer in ongoingGames: its code may be another game's by now. */
   archived?: boolean
+  /** The team this player was in. Only once the game is over. Hitler is a fascist. */
+  team?: Team
 }
 
 /** An entry as stored, with the `rev` of the game it was made from (0 if the game has none). */
 type GameEntry = GameInfo & { rev: number }
 
-/** How many games are added to the index at the same time (see _fillIndex). */
+/** How many games are read at the same time to complete the index (see _fillIndex and _addTeams). */
 const FILL_BATCH_SIZE: number = 20
 
 /**
@@ -41,10 +50,9 @@ const FILL_BATCH_SIZE: number = 20
  */
 export function indexChanges(gameCode: string, before: any, after: any): Record<string, unknown> {
   const key: string = gameKey(gameCode, after)
-  const entry: GameEntry = _entry(gameCode, after)
   return Object.fromEntries([
     ..._playerIds(before).map((id: string) => [_entryPath(id, key), null]),
-    ..._playerIds(after).map((id: string) => [_entryPath(id, key), entry]),
+    ..._playerIds(after).map((id: string) => [_entryPath(id, key), _entry(gameCode, after, id)]),
   ])
 }
 
@@ -53,9 +61,11 @@ export function indexChanges(gameCode: string, before: any, after: any): Record<
  * then says what it should even if it was missing.
  */
 export function archivedIndexChanges(gameCode: string, game: any): Record<string, unknown> {
-  const entry: GameEntry = { ..._entry(gameCode, game), archived: true }
   return Object.fromEntries(
-    _playerIds(game).map((id: string) => [_entryPath(id, gameKey(gameCode, game)), entry]),
+    _playerIds(game).map((id: string) => [
+      _entryPath(id, gameKey(gameCode, game)),
+      { ..._entry(gameCode, game, id), archived: true },
+    ]),
   )
 }
 
@@ -72,7 +82,8 @@ export async function gamesOfPlayer(userId: string): Promise<GameInfo[]> {
   // Read before the entries, and not at the same time: once it's there, the entries are too
   const isFilled: boolean = await isIndexFilled()
   const entries: GameEntry[] = isFilled
-    ? Object.values(
+    ? await _addTeams(
+        userId,
         (await _ref(constants.DATABASE_NODE_USER_GAMES).child(userId).get()).val() ?? {},
       )
     : await _entriesFromEveryGame(userId)
@@ -97,7 +108,60 @@ async function _entriesFromEveryGame(userId: string): Promise<GameEntry[]> {
   }
   return Object.entries(games)
     .filter(([, game]: [string, any]) => _playerIds(game).includes(userId))
-    .map(([code, game]: [string, any]) => _entry(code, game))
+    .map(([code, game]: [string, any]) => _entry(code, game, userId))
+}
+
+/**
+ * This player's entries, with their team in the games that ended before entries had one. It is
+ * read from each of those games and saved, so normally only once. If that fails, the entry is
+ * returned without a team, and the next call tries again.
+ */
+async function _addTeams(userId: string, entries: Record<string, GameEntry>): Promise<GameEntry[]> {
+  const result: Record<string, GameEntry> = { ...entries }
+  const missing: string[] = Object.keys(entries).filter(
+    (key: string) => _isOver(entries[key]) && entries[key].team === undefined,
+  )
+  for (let i: number = 0; i < missing.length; i += FILL_BATCH_SIZE) {
+    await Promise.all(
+      missing.slice(i, i + FILL_BATCH_SIZE).map(async (key: string) => {
+        try {
+          const team: Team = _teamOf(await _storedGame(key, entries[key]), userId)
+          result[key] = { ...entries[key], team }
+          // Not a plain write: a merge may have just moved this entry to another account
+          await _ref(_entryPath(userId, key)).transaction((entry: GameEntry | null) =>
+            entry === null ? null : { ...entry, team },
+          )
+        } catch (err: any) {
+          console.error("Adding a player's team to their list of games failed", err)
+        }
+      }),
+    )
+  }
+  return Object.values(result)
+}
+
+/** What is needed of the game an entry is about, wherever it is by now. */
+async function _storedGame(key: string, { code }: GameEntry): Promise<any> {
+  // In this order: a game that is archived in the meantime is then found in the archive
+  const ongoing: Reference = _ref(constants.DATABASE_NODE_ONGOING_GAMES).child(code)
+  const [createdAt, players] = await Promise.all(
+    [constants.DATABASE_NODE_CREATED_AT, constants.DATABASE_NODE_PLAYERS].map((node: string) =>
+      ongoing.child(node).get(),
+    ),
+  )
+  // Its code may be another game's by now
+  if (
+    players.exists() &&
+    gameKey(code, { [constants.DATABASE_NODE_CREATED_AT]: createdAt.val() }) === key
+  ) {
+    return { [constants.DATABASE_NODE_PLAYERS]: players.val() }
+  }
+  const archived: Reference = _ref(constants.DATABASE_NODE_ARCHIVED_GAMES).child(key)
+  return {
+    [constants.DATABASE_NODE_PLAYERS]: (
+      await archived.child(constants.DATABASE_NODE_PLAYERS).get()
+    ).val(),
+  }
 }
 
 /**
@@ -167,7 +231,8 @@ async function _addToIndex(gameCode: string): Promise<boolean> {
   }
 }
 
-function _entry(gameCode: string, game: any): GameEntry {
+/** What `userId`'s list says of this game. */
+function _entry(gameCode: string, game: any, userId: string): GameEntry {
   const entry: Record<string, unknown> = {
     code: gameCode,
     rev: _rev(game),
@@ -177,11 +242,27 @@ function _entry(gameCode: string, game: any): GameEntry {
     visibility: game[constants.DATABASE_NODE_VISIBILITY],
     status: game[constants.DATABASE_NODE_STATUS],
     subStatus: game[constants.DATABASE_NODE_SUB_STATUS],
+    // Not before the end: nothing but the player's own view says it until then
+    team: _isOver({ status: game[constants.DATABASE_NODE_STATUS] })
+      ? _teamOf(game, userId)
+      : undefined,
   }
   // The database refuses undefined values, and an old game may lack any of these
   return Object.fromEntries(
     Object.entries(entry).filter(([, value]: [string, unknown]) => value != null),
   ) as unknown as GameEntry
+}
+
+function _isOver({ status }: Pick<GameInfo, "status">): boolean {
+  return (status as unknown) === ChamberStatus[ChamberStatus.gameEnded]
+}
+
+function _teamOf(game: any, userId: string): Team {
+  const role: unknown = _players(game).find(
+    (player: any) => player?.[constants.DATABASE_NODE_ID] === userId,
+  )?.[constants.DATABASE_NODE_ROLE]
+  if (role === "liberal") return "liberal"
+  return role === "fascist" || role === "hitler" ? "fascist" : "unknown"
 }
 
 /** An entry as the app gets it. */
