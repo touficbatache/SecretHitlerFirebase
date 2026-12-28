@@ -102,6 +102,14 @@ export async function write(path: string, value: unknown): Promise<void> {
 export const getGame: (code: string) => Promise<any> = (code: string) =>
   read(`ongoingGames/${code}`)
 
+/** The archived game that had this code, and its key. A finished game is archived at once. */
+export async function getArchived(code: string): Promise<{ key: string; game: any }> {
+  const games: any = (await read("archivedGames")) ?? {}
+  const key: string | undefined = Object.keys(games).find((k: string) => k.endsWith(`-${code}`))
+  assert.ok(key !== undefined, "the game is archived")
+  return { key, game: games[key] }
+}
+
 export const putGame: (code: string, game: unknown) => Promise<void> = (
   code: string,
   game: unknown,

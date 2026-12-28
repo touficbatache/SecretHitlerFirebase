@@ -10,6 +10,7 @@ import {
   joinGame,
   newGame,
   playAgain,
+  playAgainArchived,
   playerViewsHandler,
   setGameVisibility,
   startGame,
@@ -42,10 +43,20 @@ function onGame(route?: GameRoute): RequestHandler[] {
  * The same handlers, with the player's name loaded right after the login check, for the routes
  * that store it. That's before the game is locked: the lock is never held while Firebase Auth
  * answers.
+ *
+ * @param afterName what else runs before the game is looked for.
  */
-function withDisplayName(handlers: RequestHandler[]): RequestHandler[] {
+function withDisplayName(
+  handlers: RequestHandler[],
+  ...afterName: RequestHandler[]
+): RequestHandler[] {
   const login: number = handlers.indexOf(isAuthenticatedHandler)
-  return [...handlers.slice(0, login + 1), displayNameHandler, ...handlers.slice(login + 1)]
+  return [
+    ...handlers.slice(0, login + 1),
+    displayNameHandler,
+    ...afterName,
+    ...handlers.slice(login + 1),
+  ]
 }
 
 export function routesConfig(app: Application): void {
@@ -65,7 +76,11 @@ export function routesConfig(app: Application): void {
   app.post("/startGame", [...onGame(), verifyInGameHandler, ownerOnlyHandler, startGame])
 
   // After a game is over. The caller's name is for the lobby they may create.
-  app.post("/playAgain", [...withDisplayName(onGame()), verifyInGameHandler, playAgain])
+  app.post("/playAgain", [
+    ...withDisplayName(onGame(), playAgainArchived),
+    verifyInGameHandler,
+    playAgain,
+  ])
 
   // Every game move: the rules engine decides whose turn it is (see act)
   app.post("/action", [...onGame("action"), verifyInGameHandler, act])

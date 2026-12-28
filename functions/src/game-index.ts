@@ -51,8 +51,8 @@ const FILL_BATCH_SIZE: number = 20
 export function indexChanges(gameCode: string, before: any, after: any): Record<string, unknown> {
   const key: string = gameKey(gameCode, after)
   return Object.fromEntries([
-    ..._playerIds(before).map((id: string) => [_entryPath(id, key), null]),
-    ..._playerIds(after).map((id: string) => [_entryPath(id, key), _entry(gameCode, after, id)]),
+    ...playerIds(before).map((id: string) => [_entryPath(id, key), null]),
+    ...playerIds(after).map((id: string) => [_entryPath(id, key), _entry(gameCode, after, id)]),
   ])
 }
 
@@ -62,7 +62,7 @@ export function indexChanges(gameCode: string, before: any, after: any): Record<
  */
 export function archivedIndexChanges(gameCode: string, game: any): Record<string, unknown> {
   return Object.fromEntries(
-    _playerIds(game).map((id: string) => [
+    playerIds(game).map((id: string) => [
       _entryPath(id, gameKey(gameCode, game)),
       { ..._entry(gameCode, game, id), archived: true },
     ]),
@@ -107,7 +107,7 @@ async function _entriesFromEveryGame(userId: string): Promise<GameEntry[]> {
     console.error("Filling the index of games failed", err)
   }
   return Object.entries(games)
-    .filter(([, game]: [string, any]) => _playerIds(game).includes(userId))
+    .filter(([, game]: [string, any]) => playerIds(game).includes(userId))
     .map(([code, game]: [string, any]) => _entry(code, game, userId))
 }
 
@@ -188,7 +188,7 @@ function _isIndexed(gameCode: string, game: any, index: any): boolean {
   const key: string = gameKey(gameCode, game)
   return (
     game[constants.DATABASE_NODE_UPDATED_AT] !== undefined &&
-    _playerIds(game).every((id: string) => index[id]?.[key]?.rev === _rev(game))
+    playerIds(game).every((id: string) => index[id]?.[key]?.rev === _rev(game))
   )
 }
 
@@ -292,7 +292,7 @@ function _players(game: any): any[] {
 }
 
 /** The ids that can be part of a database path: all of them, unless the game is damaged. */
-function _playerIds(game: any): string[] {
+export function playerIds(game: any): string[] {
   return _players(game)
     .map((player: any) => player?.[constants.DATABASE_NODE_ID])
     .filter((id: unknown) => typeof id === "string" && /^[^.#$/[\]]+$/.test(id))

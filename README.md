@@ -178,6 +178,18 @@ for repo in SecretHitlerFirebase SecretHitlerSvelte; do
     --member "principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/touficbatache/$repo"
 done
 
+# The task that each game has (see "Old games"): the API makes it, and it calls the API's project back
+RUNTIME=$PROJECT_NUMBER-compute@developer.gserviceaccount.com
+gcloud services enable cloudtasks.googleapis.com --project $PROJECT_ID
+gcloud projects add-iam-policy-binding $PROJECT_ID --member serviceAccount:$DEPLOYER \
+  --role roles/cloudtasks.queueAdmin --condition None
+for role in cloudtasks.enqueuer run.invoker; do
+  gcloud projects add-iam-policy-binding $PROJECT_ID --member serviceAccount:$RUNTIME \
+    --role roles/$role --condition None
+done
+gcloud iam service-accounts add-iam-policy-binding $RUNTIME --project $PROJECT_ID \
+  --role roles/iam.serviceAccountUser --member serviceAccount:$RUNTIME
+
 # Lets deploys clean up old function images without asking (a deploy can't answer questions)
 firebase functions:artifacts:setpolicy --project $PROJECT_ID
 
@@ -239,15 +251,27 @@ functions are ever rolled back to a version without the list and then deployed a
 
 ### Old games
 
-A game that nobody has changed for 30 days (see its `updatedAt`) is old. Each call to `/newGame`
-removes up to 5 of them, the oldest first, which frees their codes
-(`functions/src/game-cleanup.ts`). There is no scheduled job, so this costs nothing while nobody
-plays.
+A game leaves `ongoingGames`, which frees its code, in one of these ways:
 
-- A lobby that never started is deleted. It also leaves its players' Game history.
-- Any other game moves to `archivedGames/[CREATED_AT]-[GAMECODE]`, exactly as it was. It stays in
-  its players' Game history, marked `archived`. Only the API can read the archive: it has all the
-  secrets.
+| The game                 | When it leaves                                                  | What becomes of it                                                                          |
+| ------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Is finished              | At once, right after its last move                              | It's archived                                                                               |
+| Has started              | 48 hours after its last move                                    | It's archived                                                                               |
+| Is a lobby               | When its owner leaves                                           | It's deleted                                                                                |
+| Is a lobby left as it is | 1 hour after its last change, even if someone still has it open | It's deleted, and `archivedViews` tells its players why for 48 hours (`reason: "inactive"`) |
+
+An archived game moves to `archivedGames/[CREATED_AT]-[GAMECODE]`, exactly as it was. It stays in its
+players' Game history, marked `archived`. Only the API can read `archivedGames`: it has all the secrets.
+A deleted lobby also leaves its players' Game history.
+
+Each game has one Google Cloud task, made with it (`functions/src/game-tasks.ts`). It wakes up an hour
+later, closes or archives the game if it's time, and otherwise goes back to sleep until it could be. If
+a task is lost, `/newGame` does its work: each call also removes up to 5 games that should be gone. See
+[`docs/archive.md`](docs/archive.md) for the reasons.
+
+A game that a request is working on is left for later. To bring a game back by hand, copy it from the
+archive to `ongoingGames/[GAMECODE]` if that code is still free, set its `updatedAt` to now, then have
+one of its players join it with its code. It has no task any more.
 
 An archived game can still be opened, by those who could see it before. In the same write, each player
 gets their own view of it in `archivedViews`: if the game wasn't finished, it still hides what they
@@ -461,8 +485,8 @@ content-type: application/json
 ### ==== Play again ====
 
 Gives the lobby that follows a finished game. The first of its players to call this creates the
-lobby and owns it. The others get the same code, which also shows as `nextGameCode` in everyone's
-view. The app then joins it with `/joinGame`: its creator gets `ALREADY_IN_GAME`.
+lobby and owns it. The others get the same code, which also shows as `nextGameCode` in every
+player's view. The app then joins it with `/joinGame`: its creator gets `ALREADY_IN_GAME`.
 
 If that lobby was closed, or its own game is over, the next call creates a new one. So always call
 this rather than joining `nextGameCode` directly.
@@ -473,9 +497,13 @@ this rather than joining `nextGameCode` directly.
 
 ```json
 {
-  "code": "[GAMECODE OF THE FINISHED GAME]"
+  "code": "[GAMECODE OF THE FINISHED GAME]",
+  "id": "[CREATED_AT]-[GAMECODE]"
 }
 ```
+
+`id` is the `key` in the player's view. A finished game is archived at once, and only its `id` finds it
+there: its code may be another game's by now.
 
 **Response:**
 
@@ -586,6 +614,8 @@ Game will end automatically and a team will win depending on one of these condit
 
 - 6 fascist policies have been enacted, or
 - Hitler is elected Chancellor after 3 or more fascist policies are enacted
+
+The game is then archived at once (see [Old games](#old-games)).
 
 ### Error responses
 

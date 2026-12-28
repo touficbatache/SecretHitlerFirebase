@@ -1,16 +1,18 @@
-/** Creating a game removes a few old ones (see src/game-cleanup.ts). */
+/** Lobbies and games that everyone left, and what is done with them (see src/game-cleanup.ts). */
 import * as assert from "node:assert/strict"
 import { after, before, beforeEach, test, TestContext } from "node:test"
 
 import * as admin from "firebase-admin"
 
-import { CLEANUP_MAX_MS, cleanUpOldGames, GAME_MAX_IDLE_MS } from "../src/game-cleanup"
+import { checkGame, CLEANUP_MAX_MS, cleanUpOldGames } from "../src/game-cleanup"
 import { claimGameCode } from "../src/game-creation"
+import { GameTask, runGameTask, scheduleGameCheck, taskQueue } from "../src/game-tasks"
 import { lockDatabase } from "../src/handlers/game-lock"
 
 import { act, api, ApiResult, game, getGame, lockOf, putGame, read, write } from "./helpers"
 
-const DAY_MS: number = 24 * 60 * 60 * 1000
+const HOUR_MS: number = 60 * 60 * 1000
+const DAY_MS: number = 24 * HOUR_MS
 const daysAgo: (days: number) => number = (days: number) => Date.now() - days * DAY_MS
 
 const PLAYERS: string[] = Array.from({ length: 7 }, (_: unknown, i: number) => `randId${i}`)
@@ -87,7 +89,7 @@ const exported: (path: string) => Promise<any> = async (path: string) =>
 const stateNow: () => Promise<string> = async () =>
   JSON.stringify([await read("ongoingGames"), await read("userGames"), await read("playerViews")])
 
-test("a lobby nobody touched for a month is deleted, and leaves its players' history", async () => {
+test("a lobby left by everyone is deleted, and leaves its players' history", async () => {
   await putIdleGame("990001", 31, lobby)
   assert.equal((await historyOf("randId3")).length, 1)
 
@@ -201,8 +203,8 @@ test("finished games are archived, and so are games in a state nobody knows", as
 })
 
 test("games played recently, or of an unknown age, are left alone", async () => {
-  await putIdleGame("990020", 29)
-  await putIdleGame("990021", 29, lobby)
+  await putIdleGame("990020", 47 / 24)
+  await putIdleGame("990021", 0.9 / 24, lobby)
   await putIdleGame("990022", 0)
   // Created long ago, but played yesterday
   await putIdleGame("990023", 300)
@@ -222,6 +224,16 @@ test("games played recently, or of an unknown age, are left alone", async () => 
   assert.deepEqual(after, before)
   assert.equal(await read("archivedGames"), null)
   assert.equal(Object.keys(await read("playerViews/990020")).length, 7)
+})
+
+test("games in progress don't keep the new one from closing an old lobby", async () => {
+  // Older than the lobby, but a game may be left for longer
+  for (let i: number = 0; i < 7; i++) await putIdleGame(`99009${i}`, (40 - i) / 24)
+  await putIdleGame("990099", 2 / 24, lobby)
+  await newGame()
+  assert.equal(await getGame("990099"), null)
+  assert.equal(Object.keys(await read("ongoingGames")).length, 8)
+  assert.equal(await read("archivedGames"), null)
 })
 
 test("a game that a request is working on is left alone", async () => {
@@ -353,6 +365,120 @@ test("a cleanup that fails or hangs changes nothing, and never fails the caller"
   assert.equal(await read("ongoingGames"), null, "and the next cleanup removes them")
 })
 
-test("the limit is 30 days", () => {
-  assert.equal(GAME_MAX_IDLE_MS, 30 * DAY_MS)
+/// The task that each game has
+
+const keyOf: (code: string) => Promise<string> = async (code: string) =>
+  `${(await getGame(code)).createdAt}-${code}`
+
+/** Wakes the task of a stored game. Returns in how many hours it wakes up again. */
+async function wake(key: string): Promise<number | undefined> {
+  const [createdAt, code]: string[] = key.split("-")
+  const delay: number | undefined = await checkGame(code, Number(createdAt))
+  return delay === undefined ? undefined : Math.round((delay / HOUR_MS) * 10) / 10
+}
+
+test("a lobby is closed an hour after its last change, even with players still in it", async () => {
+  const code: string = "990101"
+  await putIdleGame(code, 0.7 / 24, lobby)
+  const key: string = await keyOf(code)
+  assert.equal(await wake(key), 0.3, "not yet")
+  assert.notEqual(await getGame(code), null)
+
+  await write(`ongoingGames/${code}/updatedAt`, daysAgo(1.1 / 24))
+  await write(`ongoingGames/${code}/connected/randId1`, true)
+  assert.equal(await wake(key), 48, "to remove what it leaves")
+  assert.equal(await getGame(code), null)
+  assert.equal(await read(`playerViews/${code}`), null)
+  assert.equal(await read("archivedGames"), null)
+  for (const player of PLAYERS) assert.deepEqual(await historyOf(player), [], player)
+
+  // Each of its players can still be told why
+  const notes: any = await read(`archivedViews/${key}`)
+  assert.deepEqual(Object.keys(notes).sort(), PLAYERS)
+  for (const { closedAt, ...note } of Object.values<any>(notes)) {
+    assert.deepEqual(note, { status: "deleted", reason: "inactive" })
+    assert.ok(Date.now() - closedAt < 60_000)
+  }
+
+  await write(`archivedViews/${key}/randId0/closedAt`, daysAgo(1))
+  assert.equal(await wake(key), 24)
+  assert.notEqual(await read(`archivedViews/${key}`), null)
+  await write(`archivedViews/${key}/randId0/closedAt`, daysAgo(2.1))
+  assert.equal(await wake(key), undefined, "nothing is left to do")
+  assert.equal(await read("archivedViews"), null)
+})
+
+test("a lobby that its owner closed leaves nothing", async () => {
+  await putIdleGame("990102", 0, lobby)
+  const key: string = await keyOf("990102")
+  assert.equal((await api("unJoinGame", { code: "990102" }, { as: "randId0" })).status, 200)
+  assert.equal(await read("archivedViews"), null)
+  assert.equal(await wake(key), undefined)
+})
+
+test("a game that wasn't finished is archived 48 hours after its last move", async () => {
+  await putIdleGame("990103", 47 / 24)
+  const key: string = await keyOf("990103")
+  assert.equal(await wake(key), 1)
+  assert.notEqual(await getGame("990103"), null)
+  await write("ongoingGames/990103/updatedAt", daysAgo(2.01))
+  assert.equal(await wake(key), undefined)
+  assert.equal(await getGame("990103"), null)
+  const views: any = await read(`archivedViews/${key}`)
+  assert.equal(views.randId1.status, "election")
+  assert.equal(views.randId1.endedAt, undefined, "it never ended")
+  assert.equal(await wake(key), undefined, "waking up again changes nothing")
+  assert.deepEqual(await read(`archivedViews/${key}`), views)
+})
+
+test("a finished game that couldn't be archived at its end is archived by its task", async () => {
+  await putIdleGame("990104", 0, { status: "gameEnded", subStatus: "gameEnded_liberal" })
+  const key: string = await keyOf("990104")
+  assert.equal(await wake(key), undefined)
+  assert.equal(await getGame("990104"), null)
+  assert.notEqual(await read(`archivedGames/${key}`), null)
+})
+
+test("a task leaves another game with the same code alone, and waits for a busy one", async () => {
+  await putIdleGame("990105", 31)
+  const before: string = await stateNow()
+  assert.equal(await wake("1234-990105"), undefined)
+  assert.equal(await stateNow(), before)
+
+  await write("gameLocks/990105", { token: "a move", expiresAt: Date.now() + 60_000 })
+  assert.equal(await checkGame("990105", (await getGame("990105")).createdAt), 60_000)
+  assert.equal(await stateNow(), before)
+})
+
+test("a task goes back to sleep until its game may need it", async (t: TestContext) => {
+  const added: [GameTask, number][] = []
+  t.mock.method(taskQueue, "add", async (task: GameTask, delayMs: number) => {
+    added.push([task, delayMs])
+  })
+  await putIdleGame("990106", 0)
+  const { createdAt } = await getGame("990106")
+  await runGameTask({ code: "990106", createdAt })
+  assert.equal(added.length, 1)
+  assert.deepEqual(added[0][0], { code: "990106", createdAt })
+  assert.ok(Math.abs(added[0][1] - 48 * HOUR_MS) < 60_000)
+
+  await runGameTask({ code: "990107", createdAt })
+  assert.equal(added.length, 1, "the game is gone: so is its task")
+})
+
+test("a game is created even if its task can't be made", async (t: TestContext) => {
+  const errors: { mock: { callCount: () => number } } = t.mock.method(
+    console,
+    "error",
+    () => undefined,
+  )
+  const task: GameTask = { code: "990108", createdAt: 1 }
+  const add: any = t.mock.method(taskQueue, "add", () => Promise.reject(new Error("no")))
+  await scheduleGameCheck(task)
+  assert.deepEqual(add.mock.calls[0].arguments, [task, HOUR_MS])
+  add.mock.mockImplementation(() => new Promise(() => undefined))
+  const start: number = Date.now()
+  await scheduleGameCheck(task)
+  assert.ok(Date.now() - start < 4_000)
+  assert.equal(errors.mock.callCount(), 2)
 })

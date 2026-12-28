@@ -1,7 +1,7 @@
 import * as admin from "firebase-admin"
 
 import * as constants from "./constants"
-import { archivedIndexChanges, gameKey, indexChanges } from "./game-index"
+import { archivedIndexChanges, gameKey, indexChanges, playerIds } from "./game-index"
 import { decodeGameData } from "./handlers/game-data-handler"
 import { assertLockHeld, GameLockContext } from "./handlers/game-lock"
 import { ChamberStatus } from "./objects"
@@ -64,17 +64,36 @@ export async function commitGame(
 /**
  * Closes a lobby for everyone in it. Clients see the empty player list from the first write and
  * leave, then the game goes. Nothing can join in between: requests on a game run one at a time.
+ *
+ * @param reason if nobody asked for it, why: its players find it where an archived game would be,
+ * even those whose phone was asleep. The game's task removes it later (see checkGame).
  */
 export async function closeLobby(
   lock: GameLockContext,
   gameCode: string,
   game: any,
+  reason?: "inactive",
 ): Promise<void> {
-  await commitGame(lock, gameCode, game, {
+  const changes: Record<string, unknown> = {
     [constants.DATABASE_NODE_PLAYERS]: null,
     // Marked in the same write: if this request ends here, the next one on the game deletes it
     [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.deleted],
-  })
+  }
+  const note: Record<string, unknown> = {
+    [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.deleted],
+    [constants.DATABASE_NODE_CLOSED_REASON]: reason,
+    [constants.DATABASE_NODE_CLOSED_AT]: Date.now(),
+  }
+  const notes: Record<string, unknown> =
+    reason === undefined
+      ? {}
+      : Object.fromEntries(
+          playerIds(game).map((id: string) => [
+            `${constants.DATABASE_NODE_ARCHIVED_VIEWS}/${gameKey(gameCode, game)}/${id}`,
+            note,
+          ]),
+        )
+  await commitGame(lock, gameCode, game, changes, notes)
   await deleteGame(lock, gameCode)
 }
 

@@ -4,7 +4,18 @@ import { test } from "node:test"
 
 import { MAX_GAME_CREATIONS } from "../src/game-creation"
 
-import { api, ApiResult, game, getGame, lockOf, putGame, read, write } from "./helpers"
+import {
+  act,
+  api,
+  ApiResult,
+  game,
+  getArchived,
+  getGame,
+  lockOf,
+  putGame,
+  read,
+  write,
+} from "./helpers"
 
 const PLAYERS: string[] = ["randId0", "randId1", "randId2", "randId3", "randId4"]
 
@@ -193,4 +204,86 @@ test("the limit on creations applies, but not to a lobby that already exists", a
 
   const next: string = codeIn(await playAgain(code, "randId2"))
   assert.equal(codeIn(await playAgain(code, "randId1")), next)
+})
+
+/// Once the game is archived, which is as soon as it ends
+
+/** Plays the last move of a game: Hitler (randId0) is elected. Returns its key in the archive. */
+async function playedToTheEnd(code: string): Promise<string> {
+  const votes: Record<string, boolean> = { randId0: true, randId1: true, randId2: true }
+  await putGame(
+    code,
+    game(
+      {
+        status: "election",
+        subStatus: "election_voting",
+        visibility: "public",
+        currentSession: {
+          presidentId: "randId1",
+          chancellorId: "randId0",
+          votes: { ...votes, randId3: true },
+        },
+        policies: { drawPile: "liberal,liberal,liberal", board: { liberal: 0, fascist: 3 } },
+      },
+      5,
+    ),
+  )
+  await write(`watchers/${code}`, { zoe: true })
+  for (const player of [...PLAYERS, "zoe"]) await write(`gameCreations/${player}`, null)
+  const res: ApiResult = await act(code, { type: "vote", ja: true }, { as: "randId4" })
+  assert.equal(res.status, 200, res.body)
+  assert.equal(await getGame(code), null)
+  return (await getArchived(code)).key
+}
+
+const playAgainFrom: (key: string, as: string) => Promise<ApiResult> = (key: string, as: string) =>
+  api("playAgain", { code: key.split("-")[1], id: key }, { as })
+
+test("the players of an archived game get the same next lobby, all at once or later", async () => {
+  const code: string = "980020"
+  const key: string = await playedToTheEnd(code)
+  // Its code is another group's by now, and busy
+  const strangers: Record<string, unknown> = game({ status: "waiting", ownerId: "stranger" }, 5)
+  await putGame(code, strangers)
+  await write(`gameLocks/${code}`, { token: "a move", expiresAt: Date.now() + 60_000 })
+  const before: any = await getGame(code)
+
+  const results: ApiResult[] = await Promise.all(
+    PLAYERS.map((player: string) => playAgainFrom(key, player)),
+  )
+  const [next, ...others]: string[] = results.map(codeIn)
+  assert.deepEqual(others, [next, next, next, next])
+  assert.equal((await getGame(next)).previousCode, code)
+  assert.equal(codeIn(await playAgainFrom(key, "randId2")), next, "asking again changes nothing")
+
+  // The others see it, but not those who only watched
+  const views: any = await read(`archivedViews/${key}`)
+  for (const player of PLAYERS) assert.equal(views[player].nextGameCode, next, player)
+  assert.equal(views.zoe.status, "gameEnded")
+  assert.equal(views.zoe.nextGameCode, undefined)
+  assert.equal((await playAgainFrom(key, "zoe")).error, "NOT_IN_GAME")
+  assert.equal((await playAgainFrom(key, "mallory")).error, "NOT_IN_GAME")
+  assert.deepEqual(await getGame(code), before, "the other group's game is untouched")
+  assert.equal(await lockOf(key), null)
+  await write(`gameLocks/${code}`, null)
+
+  // Its lobby was closed: the next one to ask makes another
+  const { ownerId } = await getGame(next)
+  assert.equal((await api("unJoinGame", { code: next }, { as: ownerId })).status, 200)
+  const again: string = codeIn(await playAgainFrom(key, "randId3"))
+  assert.equal((await getGame(again)).ownerId, "randId3")
+  assert.equal((await read(`archivedViews/${key}/randId1`)).nextGameCode, again)
+})
+
+test("an id that isn't an archived game's changes nothing, and an unfinished one is refused", async () => {
+  const code: string = "980021"
+  for (const id of ["1-980021", "x/y", "1-98002", "", 5, null, { a: 1 }]) {
+    await finishedGame(code)
+    const res: ApiResult = await api("playAgain", { code, id }, { as: "randId1" })
+    assert.notEqual(codeIn(res), code, JSON.stringify(id))
+  }
+  const unfinished: any = game({ status: "election", createdAt: 7 }, 5)
+  await write("archivedGames/7-980022", unfinished)
+  assert.equal((await playAgainFrom("7-980022", "randId1")).error, "WRONG_PHASE")
+  assert.equal((await playAgainFrom("8-980022", "randId1")).error, "GAME_NOT_FOUND")
 })

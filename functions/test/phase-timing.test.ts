@@ -12,11 +12,14 @@ import {
   ApiResult,
   cards,
   game,
+  getArchived,
   getGame,
   newGame,
   putGame,
   read,
+  recordEvents,
   sleep,
+  write,
 } from "./helpers"
 
 const votingGame: (overrides?: Record<string, unknown>) => Record<string, unknown> = (
@@ -139,12 +142,23 @@ test("the policy that wins the game is on the board in the write that ends it", 
   )
   for (let i: number = 0; i < 5; i++) await act(code, { type: "vote", ja: false })
 
-  const ended: any = await advanceWhenDue(code)
+  const views: { events: { data: any }[]; stop: () => void } = recordEvents(`playerViews/${code}`)
+  await write(`ongoingGames/${code}/pendingTransition/at`, Date.now() - 1)
+  await api("advance", { code })
+  await sleep(300)
+  views.stop()
+  const { key, game: ended }: any = await getArchived(code)
   assert.equal(ended.subStatus, "gameEnded_liberal")
   assert.deepEqual(ended.policies.board, { liberal: 5, fascist: 5 })
-  // What the players' screens read says the same, from the same write
+  // What the players' screens read says the same, from the same write, before it's in the archive
+  assert.equal(views.events.at(-1)?.data, null)
+  const last: any = views.events.at(-2)?.data
   for (const id of ["randId0", "randId4"]) {
-    const view: any = await read(`playerViews/${code}/${id}`)
+    const view: any = last[id]
+    assert.deepEqual(await read(`archivedViews/${key}/${id}`), {
+      ...view,
+      endedAt: ended.updatedAt,
+    })
     assert.equal(view.rev, ended.rev)
     assert.equal(view.subStatus, "gameEnded_liberal")
     assert.deepEqual(view.policies.board, { liberal: 5, fascist: 5 })
@@ -214,7 +228,8 @@ test("a game that ends leaves no transition pending", async () => {
     }),
   )
   await act(code, { type: "vote", ja: true })
-  const ended: any = await getGame(code)
+  assert.equal(await getGame(code), null)
+  const { game: ended } = await getArchived(code)
   assert.equal(ended.subStatus, "gameEnded_fascist")
   assert.equal(ended.pendingTransition, undefined)
 })

@@ -86,7 +86,7 @@ export async function gameDataHandler(
  * the lock expires. This also covers every way a request ends: success, an error
  * response from any middleware, or a client that disconnected mid-request.
  */
-function releaseLockBeforeResponding(res: Response, lock: GameLockContext): void {
+export function releaseLockBeforeResponding(res: Response, lock: GameLockContext): void {
   const end: Response["end"] = res.end.bind(res)
 
   res.end = ((...args: any[]) => {

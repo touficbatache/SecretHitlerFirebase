@@ -1,7 +1,7 @@
 import { Request, Response } from "express"
 import { NextFunction } from "express-serve-static-core"
 
-import { sendInternalError } from "../errors"
+import { sendError, sendInternalError } from "../errors"
 import { runDueTransitions } from "../gameplay-controller"
 
 import { getGameData } from "./game-data-handler"
@@ -19,6 +19,11 @@ export async function pendingTransitionHandler(
     const gameCode: string = res.locals.gameCode
     if (await runDueTransitions(gameCode, res.locals.gameData, res.locals.gameLock)) {
       res.locals.gameData = await getGameData(gameCode)
+      if (res.locals.gameData === undefined) {
+        // That was the end of the game, which is now archived
+        sendError(res, "GAME_NOT_FOUND")
+        return
+      }
     }
     next()
     return
