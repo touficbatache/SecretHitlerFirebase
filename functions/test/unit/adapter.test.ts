@@ -17,7 +17,12 @@ import {
   seededRng,
   setupGame,
 } from "../../src/engine"
-import { databaseUpdates, toDatabase, toEngineState } from "../../src/engine-adapter"
+import {
+  databaseUpdates,
+  pendingTransition,
+  toDatabase,
+  toEngineState,
+} from "../../src/engine-adapter"
 import { decodeGameData } from "../../src/handlers/game-data-handler"
 
 interface Recorded {
@@ -182,4 +187,11 @@ test("a pause is written with its end time, and cleared when it's over", () => {
 
   const next: GameState = apply(after, { type: "continue" }, seededRng(1)).state as GameState
   assert.equal(databaseUpdates(after, next, {}).pendingTransition, null)
+})
+
+test("the intro is 37 seconds long, or 8 without the explanations", () => {
+  const state: GameState = setupGame(["a", "b", "c", "d", "e"], seededRng(1))
+  assert.equal(pendingTransition(state, { skipLongIntro: false }, 1000).at, 38_000)
+  assert.equal(pendingTransition(state, undefined, 1000).at, 38_000)
+  assert.equal(pendingTransition(state, { skipLongIntro: true }, 1000).at, 9_000)
 })

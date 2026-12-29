@@ -43,7 +43,7 @@ const votingGame: (overrides?: Record<string, unknown>) => Record<string, unknow
     5,
   )
 
-test("startGame responds right away, and the intro ends 5 seconds after it started", async () => {
+test("startGame responds right away, and the intro ends 8 seconds after it started", async () => {
   const code: string = await newGame()
   for (let i: number = 0; i < 4; i++) await api("joinGame", { code })
 
@@ -58,7 +58,7 @@ test("startGame responds right away, and the intro ends 5 seconds after it start
   const intro: any = await getGame(code)
   assert.equal(intro.status, "settingUp")
   assert.equal(intro.pendingTransition.kind, "finishSetup")
-  assert.equal(intro.pendingTransition.at - intro.startedAt, 5000, "the intro lasts 5s")
+  assert.equal(intro.pendingTransition.at - intro.startedAt, 8000, "the short intro lasts 8s")
 
   const early: ApiResult = await api("advance", { code })
   assert.equal(early.status, 200)
