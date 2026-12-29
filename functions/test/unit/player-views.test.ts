@@ -328,6 +328,33 @@ const publicGame: (state: GameState, pictures: Record<string, string>) => any = 
   previousGame: "1-654321",
 })
 
+test("a player may react, except the government from the draw to the enactment", () => {
+  const seen: Set<string> = new Set()
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    for (const state of randomGame(7, seed)) {
+      const phase: string = state.phase.name
+      const views: Views = playerViews(gameOf(state, dealPictures(state.players)))
+      const { presidentId, chancellorId } = state.session ?? {}
+      for (const player of state.players) {
+        const isBusy: boolean =
+          ["presidentDiscard", "chancellorDiscard", "vetoRequested"].includes(phase) &&
+          [presidentId, chancellorId].includes(player.id)
+        const expected: string | undefined =
+          isBusy || phase === "intro" || phase === "gameOver"
+            ? undefined
+            : player.isAlive
+            ? "all"
+            : "executed"
+        assert.equal(views[player.id].canReact, expected, `${phase}, ${player.id}`)
+        seen.add(isBusy ? `busy in ${phase}` : `${expected}`)
+      }
+    }
+  }
+  for (const what of ["all", "executed", "busy in presidentDiscard", "busy in chancellorDiscard"]) {
+    assert.ok(seen.has(what), what)
+  }
+})
+
 test("a spectator's view stays the same whatever the secrets are, in every phase", () => {
   const phases: Set<string> = new Set()
   let rolesMoved: number = 0
@@ -411,14 +438,14 @@ test("a spectator sees all that every player sees", () => {
       const stored: any = publicGame(state, dealPictures(state.players))
       const views: Views = playerViews(stored)
       const liberal: Player = state.players.find((p: Player) => p.role === "liberal") as Player
-      const { nextGameCode, ownVote, hand, peekedPolicies, ...common } = views[liberal.id]
+      const { nextGameCode, ownVote, hand, peekedPolicies, canReact, ...common } = views[liberal.id]
       if (state.phase.name !== "gameOver") {
         for (const player of common.players) {
           for (const key of ["role", "membership", "assetReference"]) delete player[key]
         }
       }
       assert.deepEqual(spectatorView(stored), common, state.phase.name)
-      void [nextGameCode, ownVote, hand, peekedPolicies]
+      void [nextGameCode, ownVote, hand, peekedPolicies, canReact]
     }
   }
 })
@@ -473,6 +500,7 @@ test("an archived game that wasn't finished still hides what each player didn't 
     for (const [id, view] of Object.entries(views)) {
       const kept: any = { ...live[id] }
       delete kept.pendingTransition
+      delete kept.canReact
       assert.deepEqual(view, isOver ? { ...kept, endedAt: 2000 } : kept, state.phase.name)
       assert.equal(view.key, "500-123456")
       if (view.players.some((player: any) => player.role === undefined)) hidden++
@@ -505,5 +533,6 @@ test("a damaged game is archived all the same, without views", (t: TestContext) 
   assert.equal(changes["archivedGames/5-123456"], "the copy")
   assert.equal(changes["ongoingGames/123456"], null)
   assert.equal(changes["watchers/123456"], null)
+  assert.equal(changes["reactions/123456"], null)
   assert.deepEqual(changes["archivedViews/5-123456"], {})
 })

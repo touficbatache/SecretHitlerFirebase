@@ -190,6 +190,7 @@ function _removal(gameCode: string): Record<string, null> {
     [`${constants.DATABASE_NODE_PLAYER_VIEWS}/${gameCode}`]: null,
     [`${constants.DATABASE_NODE_SPECTATOR_VIEWS}/${gameCode}`]: null,
     [`${constants.DATABASE_NODE_WATCHERS}/${gameCode}`]: null,
+    [`${constants.DATABASE_NODE_REACTIONS}/${gameCode}`]: null,
     [`${constants.DATABASE_NODE_ACTION_RECEIPTS}/${gameCode}`]: null,
   }
 }

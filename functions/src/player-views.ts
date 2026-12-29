@@ -134,6 +134,7 @@ export function archivedViews(
             ...view,
             // Nothing moves an archived game on
             [constants.DATABASE_NODE_PENDING_TRANSITION]: undefined,
+            [constants.DATABASE_NODE_CAN_REACT]: undefined,
             [constants.DATABASE_NODE_ENDED_AT]: isOver
               ? game[constants.DATABASE_NODE_UPDATED_AT]
               : undefined,
@@ -206,11 +207,33 @@ function _encode(view: PlayerView, table: Table): StoredView {
     },
     [constants.DATABASE_NODE_CURRENT_SESSION]: view.session && _session(view.session),
     [constants.DATABASE_NODE_SPECIAL_ELECTION_PLAYER]: view.session?.specialElectionPresidentId,
+    [constants.DATABASE_NODE_CAN_REACT]: _canReact(view),
     // What only this player knows
     ownVote: view.ownVote,
     hand: csv(view.hand as Policy[] | undefined),
     peekedPolicies: csv(view.peekedPolicies),
   })
+}
+
+/**
+ * Which reactions this player may send now: all of them, only those of an executed player, or none.
+ * The government sends none from the draw to the enactment: "I had no choice!" would tell what they
+ * drew. Players write their reactions in the database themselves, and its rules read this.
+ */
+function _canReact(view: PlayerView): "all" | "executed" | undefined {
+  const id: string | undefined = view.you?.id
+  if (id === undefined || ["intro", "gameOver"].includes(view.phase.name)) return undefined
+
+  const isLegislating: boolean = [
+    "presidentDiscard",
+    "chancellorDiscard",
+    "vetoRequested",
+  ].includes(view.phase.name)
+  if (isLegislating && [view.session?.presidentId, view.session?.chancellorId].includes(id)) {
+    return undefined
+  }
+  const isAlive: boolean = view.players.some((p: PlayerInfo) => p.id === id && p.isAlive)
+  return isAlive ? "all" : "executed"
 }
 
 function _player(player: PlayerInfo, view: PlayerView, table: Table): StoredView {

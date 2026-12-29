@@ -179,6 +179,72 @@ test("a spectator adds only themselves to those who watch, while there is someth
   assert.equal(await request("PUT", "watchers/444444/alice", "alice", true), 401)
 })
 
+const NOW: object = { ".sv": "timestamp" }
+
+test("a player sends their own reactions, one of the eight, with the server's time", async () => {
+  const views: object = { alice: { canReact: "all" }, bob: { rev: 1 } }
+  assert.equal(await request("PUT", "playerViews/555555", "admin", views), 200)
+  const own: string = "reactions/555555/alice"
+  const liar: object = { name: "liar", at: NOW }
+
+  const refused: [string, unknown][] = [
+    ["not one of them", { name: "hello", at: NOW }],
+    ["more than a name", { name: "liar bravo", at: NOW }],
+    ["no name", { at: NOW }],
+    ["no time", { name: "liar" }],
+    ["an old time", { name: "liar", at: 1 }],
+    ["a time to come, to never wait", { name: "liar", at: Date.now() + 1e9 }],
+    ["something else with it", { name: "liar", at: NOW, text: "x".repeat(1000) }],
+    ["a priority", { name: "liar", at: NOW, ".priority": PRIORITY }],
+    ["not an object", "liar"],
+  ]
+  for (const [why, value] of refused)
+    assert.equal(await request("PUT", own, "alice", value), 401, why)
+
+  assert.equal(await request("PUT", own, "bob", liar), 401, "someone else's")
+  assert.equal(await request("PUT", own, null, liar), 401, "signed out")
+  assert.equal(await request("PUT", "reactions/555555/bob", "bob", liar), 401, "not now")
+  assert.equal(await request("PUT", "reactions/555555/mallory", "mallory", liar), 401, "no player")
+  assert.equal(await request("PUT", "reactions/666666/alice", "alice", liar), 401, "no game")
+  assert.equal(await stored("reactions"), null)
+
+  assert.equal(await request("PUT", own, "alice", liar), 200)
+  assert.equal(await request("PUT", own, "alice", { name: "bravo", at: NOW }), 401, "too soon")
+  assert.equal(await request("PUT", `${own}/name`, "alice", "bravo"), 401, "a part of it")
+  assert.equal(await request("DELETE", own, "alice"), 401, "removing it, not to wait")
+  assert.equal(await request("PUT", own, "admin", { name: "liar", at: Date.now() - 2000 }), 200)
+  assert.equal(await request("PUT", own, "alice", { name: "bravo", at: NOW }), 200, "after 2 s")
+})
+
+test("an executed player only sends two of the reactions", async () => {
+  assert.equal(
+    await request("PUT", "playerViews/555556", "admin", { alice: { canReact: "executed" } }),
+    200,
+  )
+  const names: string[] = [
+    ...["trust-me", "liar", "not-me", "no-choice", "hmm", "hurry-up"],
+    ...["bravo", "what"],
+  ]
+  for (const name of names) {
+    const status: number = await request("PUT", "reactions/555556/alice", "alice", {
+      name,
+      at: NOW,
+    })
+    assert.equal(status, ["bravo", "what"].includes(name) ? 200 : 401, name)
+    await request("DELETE", "reactions/555556", "admin")
+  }
+})
+
+test("the players and those who may watch read the reactions, and nobody else", async () => {
+  assert.equal(await request("PUT", "playerViews/555557", "admin", { alice: { rev: 1 } }), 200)
+  assert.equal(await request("GET", "reactions/555557", "alice"), 200)
+  assert.equal(await request("GET", "reactions/555557", "mallory"), 401, "a private game")
+  assert.equal(await request("PUT", "spectatorViews/555557", "admin", { rev: 1 }), 200)
+  assert.equal(await request("GET", "reactions/555557", "mallory"), 200)
+  assert.equal(await request("GET", "reactions/555557", null), 401, "signed out")
+  assert.equal(await request("GET", "reactions", "alice"), 401, "every game's")
+})
+
 test("only those who were there can read an archived game, each their own view", async () => {
   const views: string = "archivedViews/1000-111111"
   assert.equal(await request("PUT", views, "admin", { alice: { rev: 1 }, bob: { rev: 1 } }), 200)
