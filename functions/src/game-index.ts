@@ -125,7 +125,7 @@ async function _addTeams(userId: string, entries: Record<string, GameEntry>): Pr
     await Promise.all(
       missing.slice(i, i + FILL_BATCH_SIZE).map(async (key: string) => {
         try {
-          const team: Team = _teamOf(await _storedGame(key, entries[key]), userId)
+          const team: Team = teamOf(await _storedGame(key, entries[key]), userId)
           result[key] = { ...entries[key], team }
           // Not a plain write: a merge may have just moved this entry to another account
           await _ref(_entryPath(userId, key)).transaction((entry: GameEntry | null) =>
@@ -244,7 +244,7 @@ function _entry(gameCode: string, game: any, userId: string): GameEntry {
     subStatus: game[constants.DATABASE_NODE_SUB_STATUS],
     // Not before the end: nothing but the player's own view says it until then
     team: _isOver({ status: game[constants.DATABASE_NODE_STATUS] })
-      ? _teamOf(game, userId)
+      ? teamOf(game, userId)
       : undefined,
   }
   // The database refuses undefined values, and an old game may lack any of these
@@ -257,7 +257,8 @@ function _isOver({ status }: Pick<GameInfo, "status">): boolean {
   return (status as unknown) === ChamberStatus[ChamberStatus.gameEnded]
 }
 
-function _teamOf(game: any, userId: string): Team {
+/** The team this player was in, in a game as stored. */
+export function teamOf(game: any, userId: string): Team {
   const role: unknown = _players(game).find(
     (player: any) => player?.[constants.DATABASE_NODE_ID] === userId,
   )?.[constants.DATABASE_NODE_ROLE]

@@ -22,6 +22,7 @@ import { gameDataHandler } from "./handlers/game-data-handler"
 import { ownerOnlyHandler } from "./handlers/owner-only-handler"
 import { pendingTransitionHandler } from "./handlers/pending-transition-handler"
 import { verifyInGameHandler } from "./handlers/verify-in-game-handler"
+import { getPlayerStats, getStats } from "./player-stats"
 
 /**
  * Every request on a game is first answered without the game's lock if it can be (see
@@ -93,6 +94,10 @@ export function routesConfig(app: Application): void {
   app.post("/getGamesForSelf", [isAuthenticatedHandler, getGamesForUser])
 
   app.post("/getActivePublicGames", [isAuthenticatedHandler, getActivePublicGames])
+
+  app.post("/getStats", [isAuthenticatedHandler, getStats])
+
+  app.post("/getPlayerStats", [isAuthenticatedHandler, getPlayerStats])
 
   // These check the login themselves, more strictly than isAuthenticatedHandler: a merge deletes
   // an account (see account-merge.ts)

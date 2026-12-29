@@ -410,6 +410,13 @@ test("a merge leaves the other account nowhere, and changes nothing else", async
   })
   assert.ok(same(await everything(), original), "the preview changes nothing")
 
+  // Saved statistics name the players of a game: those of everyone who played with the account go
+  await write("stats", {
+    [other.uid]: { mark: "old" },
+    randId1: { mark: "old", companions: { [other.uid]: { name: "o" } } },
+    zoe: { mark: "kept" },
+  })
+
   assert.deepEqual(await merge(sam, other, "both"), {})
 
   const merged: any = await everything()
@@ -434,6 +441,7 @@ test("a merge leaves the other account nowhere, and changes nothing else", async
     ...original.userGames[other.uid],
   }
   expected.accountMerges = { ann: { from: "ben", keep: "both" } }
+  expected.stats = { zoe: { mark: "kept" } }
   assert.ok(
     Object.values(original.userGames[other.uid]).some((entry: any) => entry.team !== undefined),
     "with the team of each finished game, so that the wins of both add up",

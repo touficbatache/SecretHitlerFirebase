@@ -27,7 +27,7 @@ import * as constants from "./constants"
 import { ErrorCode, sendError, sendInternalError } from "./errors"
 import { neverStarted } from "./game-cleanup"
 import { GAME_CREATIONS_NODE, GAME_PROBES_NODE } from "./game-creation"
-import { gameKey, gamesOfPlayer, isIndexFilled } from "./game-index"
+import { gameKey, gamesOfPlayer, isIndexFilled, playerIds } from "./game-index"
 import { closeLobby } from "./game-store"
 import { decodeGameData } from "./handlers/game-data-handler"
 import {
@@ -408,7 +408,14 @@ async function _gameChanges(
       renamedPaths(path, (await _ref(path).get()).exportVal(), from, to),
     ),
   )
-  return Object.assign({}, ...changes)
+  // The saved statistics of everyone in the game name the old account: they are counted again
+  const players: string[] = [ongoing, archived].flatMap((game?: DataSnapshot) =>
+    playerIds(game?.val() ?? {}),
+  )
+  const statsChanges: Record<string, null> = Object.fromEntries(
+    players.map((id: string) => [`${constants.DATABASE_NODE_STATS}/${id}`, null]),
+  )
+  return Object.assign(statsChanges, ...changes)
 }
 
 /**
@@ -508,6 +515,7 @@ async function _removeLeftovers(uid: string): Promise<void> {
 function _accountNodes(uid: string): Record<string, null> {
   return {
     [`${constants.DATABASE_NODE_USERS}/${uid}`]: null,
+    [`${constants.DATABASE_NODE_STATS}/${uid}`]: null,
     [`${GAME_CREATIONS_NODE}/${uid}`]: null,
     [`${GAME_PROBES_NODE}/${uid}`]: null,
     // From a merge the other way round, that stopped or is over

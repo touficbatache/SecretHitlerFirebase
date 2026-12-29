@@ -235,6 +235,13 @@ test("players can't read or write anyone's list of games, not even their own", a
   assert.equal(await request("DELETE", "userGames/alice", "alice"), 401)
 })
 
+test("players can't read or write saved statistics, not even their own", async () => {
+  for (const uid of ["alice", "bob"]) {
+    assert.equal(await request("GET", "stats/alice", uid), 401)
+    assert.equal(await request("PUT", "stats/alice", uid, { mark: "x" }), 401)
+  }
+})
+
 test("players can't read or write what tells whether the lists of games are complete", async () => {
   assert.equal(await request("GET", "migrations", "alice"), 401)
   assert.equal(await request("GET", "migrations/userGames", "alice"), 401)
