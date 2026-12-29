@@ -43,7 +43,7 @@ export function cleanDisplayName(name: unknown): string | undefined {
  * name there, often a real name the player never chose to show. So a name that is exactly Google's
  * counts as missing, and the player is asked for a nickname.
  */
-function chosenName(userRecord: UserRecord): string | undefined {
+export function chosenName(userRecord: UserRecord): string | undefined {
   const isGoogleName: boolean = userRecord.providerData.some(
     (provider: UserInfo) =>
       provider.providerId === "google.com" && provider.displayName === userRecord.displayName,

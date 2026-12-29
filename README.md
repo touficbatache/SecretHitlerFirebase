@@ -249,6 +249,18 @@ sets `migrations/userGames`. Until that is set, every call still reads all the g
 functions are ever rolled back to a version without the list and then deployed again, delete
 `migrations/userGames` in the Firebase console: the next call adds what is missing.
 
+### Statistics
+
+The profile pages and the leaderboard come from the finished games themselves
+(`functions/src/player-stats.ts`): there is no counter to keep right. They are counted once per player
+and kept in `stats/[UID]`, then counted again only when that player has another finished game. Only the API
+reads them:
+
+- `/getStats` answers the player's own `record`, and `players`: everyone they finished a game with, by the
+  name of their account today, with what each won and lost.
+- `/getPlayerStats { playerId }` answers the `record` of another player, or `NOT_IN_GAME` to somebody who
+  never finished a game with them.
+
 ### Old games
 
 A game leaves `ongoingGames`, which frees its code, in one of these ways:

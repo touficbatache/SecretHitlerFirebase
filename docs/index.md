@@ -10,3 +10,4 @@ has [its own README](../functions/src/engine/README.md).
 | [`game-lock.md`](game-lock.md) | Why each game has a lock, its limits, and what `GAME_BUSY` means              |
 | [`archive.md`](archive.md)     | Why finished games are archived at once, one task per game, who may open them |
 | [`hosting.md`](hosting.md)     | Where the API runs, why no instance is kept warm, and the order of a deploy   |
+| [`stats.md`](stats.md)         | How statistics are counted, saved and counted again, and who may see them     |

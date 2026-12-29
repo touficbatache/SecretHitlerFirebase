@@ -30,6 +30,9 @@ export const DATABASE_NODE_USER_GAMES: string = "userGames"
 /** Set once the games from before `userGames` are all in it. */
 export const DATABASE_NODE_USER_GAMES_FILLED: string = "migrations/userGames"
 
+/** What each player's profile shows, by player id, until they finish another game (see player-stats.ts). */
+export const DATABASE_NODE_STATS: string = "stats"
+
 /** What each player chose on the settings page, and their nickname, by player id. The app writes it. */
 export const DATABASE_NODE_USERS: string = "users"
 
