@@ -126,6 +126,7 @@ test("an old started game is archived whole, and its code can be used again", as
   const [before] = await historyOf("randId4")
   // A player may have watched their own game
   await write(`watchers/${code}`, { zoe: true, randId4: true })
+  await write(`reactions/${code}/randId4`, { name: "liar", at: 1 })
   const seen: any = await read(`playerViews/${code}`)
   const watched: any = await read(`spectatorViews/${code}`)
 
@@ -136,10 +137,12 @@ test("an old started game is archived whole, and its code can be used again", as
   assert.equal(await read(`playerViews/${code}`), null)
   assert.equal(await read(`spectatorViews/${code}`), null)
   assert.equal(await read(`watchers/${code}`), null)
+  assert.equal(await read(`reactions/${code}`), null)
   assert.equal(await read(`actionReceipts/${code}`), null)
   assert.equal(await lockOf(code), null)
-  // Each still sees what they knew
+  // Each still sees what they knew, and nobody can react any more
   assert.equal(seen.randId4.key, `${createdAt}-${code}`)
+  for (const view of Object.values<any>(seen)) delete view.canReact
   assert.deepEqual(await read(`archivedViews/${createdAt}-${code}`), { ...seen, zoe: watched })
   for (const player of PLAYERS) {
     assert.deepEqual(await historyOf(player), [{ ...before, archived: true }], player)

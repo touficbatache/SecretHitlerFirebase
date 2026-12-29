@@ -209,7 +209,7 @@ Environments, production, Required reviewers).
 
 ## What players can read
 
-The database holds four things about a game:
+The database holds five things about a game:
 
 - `ongoingGames/[GAMECODE]`: the whole game, secrets included (roles, draw pile, hands). Only
   the API can read it, except `connected` (who is online), which the game's players can read.
@@ -222,6 +222,8 @@ The database holds four things about a game:
   started. Every signed-in user can read it, to watch the game live. It has no hand, no ballot
   before the votes are shown, no role before the end, and never `nextGameCode`. It goes away as
   soon as the game is made private.
+- `reactions/[GAMECODE]/[UID]`: this player's last reaction (see [Reactions](#reactions)). The game's
+  players can read it, and so can those who watch a public game.
 - `archivedViews/[CREATED_AT]-[GAMECODE]/[UID]`: once the game is archived (see
   [Old games](#old-games)), what this account may still see of it, and only that account can read it.
 
@@ -233,6 +235,21 @@ the views, the spectators' included, and each player's entry in `userGames` (see
 atomic write. The rules engine decides what each player may know (`viewFor`).
 
 Never store a secret where a database rule lets players or spectators read.
+
+### Reactions
+
+A player sends a reaction by writing it in `reactions/[GAMECODE]/[UID]` themselves, without the API, so
+it reaches the others at once (see [what the app writes itself](docs/direct-writes.md)). The database rules
+check it:
+
+- `name` is one of the eight reactions, and `at` is the time on the server.
+- The player's view has `canReact`, which the API writes with every move: `all`, or `executed` for
+  `bravo` and `what` only. It is missing when they may not react: in the intro, once the game is over,
+  and for the government from the draw to the enactment.
+- Their last one is at least 2 seconds old. The app shows a reaction for 2.3 seconds: the difference is
+  for two messages that don't take as long to arrive.
+
+Each reaction replaces the player's last one, and they are removed with the game. None is kept.
 
 ### Game history
 

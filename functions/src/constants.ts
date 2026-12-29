@@ -20,6 +20,11 @@ export const DATABASE_NODE_SPECTATOR_VIEWS: string = "spectatorViews"
 /** Who watches a public game, by game code and account id. The app writes it. */
 export const DATABASE_NODE_WATCHERS: string = "watchers"
 
+/** Each player's last reaction, by game code and player id. The app writes it. */
+export const DATABASE_NODE_REACTIONS: string = "reactions"
+/** In a player's view: which reactions they may send now. The database rules read it. */
+export const DATABASE_NODE_CAN_REACT: string = "canReact"
+
 /** Copies of old started games, by creation time and code (see game-cleanup.ts). */
 export const DATABASE_NODE_ARCHIVED_GAMES: string = "archivedGames"
 /** What each player and watcher may see of an archived game, by the same key and account id. */
