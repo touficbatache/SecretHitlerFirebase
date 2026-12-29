@@ -27,6 +27,9 @@ What happens to each kind of game is in "Old games" of the [`README`](../README.
 
 - `Play again` on an archived game takes a lock named after the `key`, not the code: the code may be locked
   by another group's move.
+- The lobby made by `Play again` keeps the `key` of the game before it (`previousGame`). When the lobby closes,
+  the game and its players' views forget it in the same write: once somebody can make another lobby, there is
+  nothing left to remove, so a newer link is never lost.
 - The tasks need Google's Cloud Tasks API and a few roles (see "Continuous deployment: one-time setup" in the
   README). Without them the deploy of the functions fails.
 - In the emulators and the tests no task is made. The tests call `checkGame` themselves.

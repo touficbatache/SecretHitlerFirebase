@@ -309,7 +309,7 @@ test("the code of the next game is in the views of the finished game's players",
   const states: GameState[] = [...randomGame(5, 1)]
   const over: any = gameOf(states[states.length - 1], {})
   for (const view of Object.values(playerViews(over))) assert.ok(!("nextGameCode" in view))
-  const views: Views = playerViews({ ...over, nextGameCode: "123456", previousCode: "654321" })
+  const views: Views = playerViews({ ...over, nextGameCode: "123456", previousGame: "1-654321" })
   assert.equal(Object.keys(views).length, 5)
   for (const view of Object.values(views)) {
     assert.equal(view.nextGameCode, "123456")
@@ -325,7 +325,7 @@ const publicGame: (state: GameState, pictures: Record<string, string>) => any = 
   ...gameOf(state, pictures),
   visibility: "public",
   nextGameCode: "123456",
-  previousCode: "654321",
+  previousGame: "1-654321",
 })
 
 test("a spectator's view stays the same whatever the secrets are, in every phase", () => {
@@ -377,7 +377,7 @@ test("a spectator's view has nothing but the known public facts, in every phase"
         const view: any = spectatorView(publicGame(state, dealPictures(state.players)))
         const json: string = JSON.stringify(view)
 
-        assert.doesNotMatch(json, /nextGameCode|123456|previousCode|654321/, phase)
+        assert.doesNotMatch(json, /nextGameCode|123456|previousGame|654321/, phase)
         for (const key of Object.keys(view)) assert.ok(publicKeys.includes(key), `${phase}: ${key}`)
         assert.deepEqual(
           Object.keys(view.policies).filter(
