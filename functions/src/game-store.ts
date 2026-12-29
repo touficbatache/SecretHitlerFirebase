@@ -93,8 +93,34 @@ export async function closeLobby(
             note,
           ]),
         )
-  await commitGame(lock, gameCode, game, changes, notes)
+  // The link goes with the first write. Until then this lobby is still the next one, and nobody can
+  // make another: once they can, there is nothing left here to remove.
+  const unlinked: Record<string, null> = await _linksTo(gameCode, game)
+  await commitGame(lock, gameCode, game, changes, { ...notes, ...unlinked })
   await deleteGame(lock, gameCode)
+}
+
+/** The writes that make a finished game forget the lobby that was to follow it, if this is the one. */
+async function _linksTo(gameCode: string, lobby: any): Promise<Record<string, null>> {
+  const previous: string | undefined = lobby[constants.DATABASE_NODE_PREVIOUS_GAME]
+  if (previous === undefined) return {}
+  const gamePath: string = `${constants.DATABASE_NODE_ARCHIVED_GAMES}/${previous}`
+  const viewsPath: string = `${constants.DATABASE_NODE_ARCHIVED_VIEWS}/${previous}`
+  const [code, views]: any[] = await Promise.all(
+    [`${gamePath}/${constants.DATABASE_NODE_NEXT_GAME_CODE}`, viewsPath].map(async (path: string) =>
+      (await admin.database().ref(path).get()).val(),
+    ),
+  )
+  // Its players may have been given another lobby, if this one could never be saved in the game
+  if (code !== gameCode) return {}
+  return Object.fromEntries(
+    [
+      gamePath,
+      ...Object.entries<any>(views ?? {})
+        .filter(([, view]: [string, any]) => view[constants.DATABASE_NODE_NEXT_GAME_CODE] === code)
+        .map(([id]: [string, any]) => `${viewsPath}/${id}`),
+    ].map((path: string) => [`${path}/${constants.DATABASE_NODE_NEXT_GAME_CODE}`, null]),
+  )
 }
 
 /**

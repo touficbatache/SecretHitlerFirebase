@@ -1,7 +1,10 @@
 /** /playAgain: the players of a finished game all end up in the same next lobby. */
 import * as assert from "node:assert/strict"
-import { test } from "node:test"
+import { after, before, test } from "node:test"
 
+import * as admin from "firebase-admin"
+
+import { checkGame, LOBBY_MAX_IDLE_MS } from "../src/game-cleanup"
 import { MAX_GAME_CREATIONS } from "../src/game-creation"
 
 import {
@@ -16,6 +19,17 @@ import {
   read,
   write,
 } from "./helpers"
+
+// One test wakes a game up in this process
+before(() => {
+  assert.ok(process.env.FIREBASE_DATABASE_EMULATOR_HOST, "only runs against the emulator")
+  admin.initializeApp({
+    projectId: "demo-shtest",
+    databaseURL: "http://127.0.0.1:9000?ns=demo-shtest",
+  })
+})
+
+after(() => Promise.all(admin.apps.map((app: admin.app.App | null) => app?.delete())))
 
 const PLAYERS: string[] = ["randId0", "randId1", "randId2", "randId3", "randId4"]
 
@@ -45,6 +59,10 @@ function codeIn(res: ApiResult): string {
   return JSON.parse(res.body).code
 }
 
+/** A stored game's id: when it was created, and its code. */
+const idOf: (code: string) => Promise<string> = async (code: string) =>
+  `${(await getGame(code)).createdAt ?? 0}-${code}`
+
 const creationsOf: (player: string) => Promise<number> = async (player: string) =>
   Object.keys((await read(`gameCreations/${player}`)) ?? {}).length
 
@@ -64,7 +82,7 @@ test("the first player to ask creates the next lobby, and the others join it", a
     visibility: "private",
     status: "waiting",
     electionTracker: 0,
-    previousCode: code,
+    previousGame: await idOf(code),
     rev: 1,
   })
 
@@ -97,7 +115,7 @@ test("simultaneous calls all get the same lobby", async () => {
   const codes: string[] = results.map(codeIn)
   assert.equal(new Set(codes).size, 1, `${codes}`)
   const lobby: any = await getGame(codes[0])
-  assert.equal(lobby.previousCode, code)
+  assert.equal(lobby.previousGame, await idOf(code))
   assert.equal((await getGame(code)).nextGameCode, codes[0])
 
   const created: number[] = await Promise.all(PLAYERS.map(creationsOf))
@@ -154,11 +172,11 @@ test("a next lobby that was closed is replaced by a new one", async () => {
 test("a next code that another group's game now has isn't given out", async () => {
   const code: string = "980006"
   const reused: string = "980007"
-  for (const previousCode of [undefined, "980099"]) {
+  for (const previousGame of [undefined, "7-980099"]) {
     const strangers: Record<string, unknown> = game({
       status: "waiting",
       ownerId: "stranger",
-      ...(previousCode !== undefined ? { previousCode } : {}),
+      ...(previousGame !== undefined ? { previousGame } : {}),
     })
     await putGame(reused, strangers)
     const before: any = await getGame(reused)
@@ -166,7 +184,7 @@ test("a next code that another group's game now has isn't given out", async () =
 
     const next: string = codeIn(await playAgain(code, "randId1"))
     assert.notEqual(next, reused)
-    assert.equal((await getGame(next)).previousCode, code)
+    assert.equal((await getGame(next)).previousGame, await idOf(code))
     assert.deepEqual(await getGame(reused), before, "their game is untouched")
   }
 })
@@ -253,7 +271,7 @@ test("the players of an archived game get the same next lobby, all at once or la
   )
   const [next, ...others]: string[] = results.map(codeIn)
   assert.deepEqual(others, [next, next, next, next])
-  assert.equal((await getGame(next)).previousCode, code)
+  assert.equal((await getGame(next)).previousGame, key)
   assert.equal(codeIn(await playAgainFrom(key, "randId2")), next, "asking again changes nothing")
 
   // The others see it, but not those who only watched
@@ -270,9 +288,57 @@ test("the players of an archived game get the same next lobby, all at once or la
   // Its lobby was closed: the next one to ask makes another
   const { ownerId } = await getGame(next)
   assert.equal((await api("unJoinGame", { code: next }, { as: ownerId })).status, 200)
+  await assertNotLinked(key)
   const again: string = codeIn(await playAgainFrom(key, "randId3"))
   assert.equal((await getGame(again)).ownerId, "randId3")
   assert.equal((await read(`archivedViews/${key}/randId1`)).nextGameCode, again)
+})
+
+/** Neither the game nor any of its players' views has a next lobby. */
+async function assertNotLinked(key: string): Promise<void> {
+  assert.equal(await read(`archivedGames/${key}/nextGameCode`), null)
+  const views: any = await read(`archivedViews/${key}`)
+  for (const player of PLAYERS) {
+    assert.equal(views[player].status, "gameEnded", player)
+    assert.equal(views[player].nextGameCode, undefined, player)
+  }
+}
+
+test("a lobby closed because nothing happened is unlinked from the game before it", async () => {
+  const key: string = await playedToTheEnd("980023")
+  const next: string = codeIn(await playAgainFrom(key, "randId1"))
+  const { createdAt } = await getGame(next)
+  await write(`ongoingGames/${next}/updatedAt`, Date.now() - LOBBY_MAX_IDLE_MS - 1000)
+  await checkGame(next, createdAt)
+  assert.equal(await getGame(next), null)
+  await assertNotLinked(key)
+})
+
+test("closing a lobby leaves the link to another one, and a game that it doesn't follow", async () => {
+  const key: string = await playedToTheEnd("980024")
+  const next: string = codeIn(await playAgainFrom(key, "randId1"))
+  // It says that it follows the game, but the game's players were given another lobby
+  const other: string = "980025"
+  await putGame(other, game({ status: "waiting", ownerId: "randId2", previousGame: key }, 5))
+  assert.equal((await api("unJoinGame", { code: other }, { as: "randId2" })).status, 200)
+  assert.equal(await getGame(other), null)
+  assert.equal(await read(`archivedGames/${key}/nextGameCode`), next)
+  assert.equal(codeIn(await playAgainFrom(key, "randId3")), next)
+  assert.equal(await read("archivedGames/0-980025"), null)
+})
+
+test("someone who plays again while the lobby closes gets one that stays linked", async () => {
+  const key: string = await playedToTheEnd("980026")
+  const next: string = codeIn(await playAgainFrom(key, "randId1"))
+  const [left, asked]: ApiResult[] = await Promise.all([
+    api("unJoinGame", { code: next }, { as: "randId1" }),
+    playAgainFrom(key, "randId2"),
+  ])
+  assert.equal(left.status, 200, left.body)
+  // Either before it closed, and then it was the old one, or after
+  const given: string = codeIn(asked)
+  const linked: string | null = await read(`archivedGames/${key}/nextGameCode`)
+  assert.equal(linked, given === next ? null : given)
 })
 
 test("an id that isn't an archived game's changes nothing, and an unfinished one is refused", async () => {

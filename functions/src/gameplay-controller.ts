@@ -17,7 +17,7 @@ import {
 import { sendError, sendInternalError, sendRuleError } from "./errors"
 import { cleanUpOldGames } from "./game-cleanup"
 import { claimGameCode, recordGameCreation } from "./game-creation"
-import { playerIds } from "./game-index"
+import { gameKey, playerIds } from "./game-index"
 import { archiveGame, closeLobby, commitGame, withChanges } from "./game-store"
 import { scheduleGameCheck } from "./game-tasks"
 import { getGameData, releaseLockBeforeResponding } from "./handlers/game-data-handler"
@@ -44,7 +44,7 @@ export async function newGame(req: Request, res: Response): Promise<void> {
  *
  * @param previousCode the finished game this lobby follows, if any (see playAgain).
  */
-async function _createLobby(res: Response, previousCode?: string): Promise<string | undefined> {
+async function _createLobby(res: Response, previousGame?: string): Promise<string | undefined> {
   const userId: string = isSimulated(res) ? "randId0" : res.locals.uid
   if (_lacksEmail(res)) {
     sendError(res, "EMAIL_REQUIRED")
@@ -70,8 +70,8 @@ async function _createLobby(res: Response, previousCode?: string): Promise<strin
     [constants.DATABASE_NODE_VISIBILITY]: GameVisibility.PRIVATE,
     [constants.DATABASE_NODE_STATUS]: ChamberStatus[ChamberStatus.waiting],
     [constants.DATABASE_NODE_ELECTION_TRACKER]: 0,
-    ...(previousCode !== undefined
-      ? { [constants.DATABASE_NODE_PREVIOUS_CODE]: previousCode }
+    ...(previousGame !== undefined
+      ? { [constants.DATABASE_NODE_PREVIOUS_GAME]: previousGame }
       : {}),
   }
   const gameCode: string | undefined = await claimGameCode(game)
@@ -135,7 +135,7 @@ export async function playAgainArchived(
     const nextCode: string | undefined = (
       await gameRef.child(constants.DATABASE_NODE_NEXT_GAME_CODE).get()
     ).val()
-    await _sendNextLobby(res, id.split("-")[1], nextCode ?? undefined, async (code: string) => {
+    await _sendNextLobby(res, id, nextCode ?? undefined, async (code: string) => {
       const viewsPath: string = `${constants.DATABASE_NODE_ARCHIVED_VIEWS}/${id}`
       const views: any = (await admin.database().ref(viewsPath).get()).val() ?? {}
       assertLockHeld(lock)
@@ -173,7 +173,7 @@ export async function playAgain(req: Request, res: Response): Promise<void> {
     }
 
     const nextCode: string | undefined = gameData[constants.DATABASE_NODE_NEXT_GAME_CODE]
-    await _sendNextLobby(res, gameCode, nextCode, (createdCode: string) =>
+    await _sendNextLobby(res, gameKey(gameCode, gameData), nextCode, (createdCode: string) =>
       commitGame(gameLock, gameCode, gameData, {
         [constants.DATABASE_NODE_NEXT_GAME_CODE]: createdCode,
       }),
@@ -187,30 +187,31 @@ export async function playAgain(req: Request, res: Response): Promise<void> {
  * Answers with the lobby that follows a finished game, made now unless there is one. Runs while
  * holding that game's lock.
  *
+ * @param id which game it follows (see gameKey). The lobby keeps it, to unlink itself if it closes.
  * @param save remembers the new lobby in the game, and tells the other players through their views.
  */
 async function _sendNextLobby(
   res: Response,
-  gameCode: string,
+  id: string,
   nextCode: string | undefined,
   save: (createdCode: string) => Promise<void>,
 ): Promise<void> {
-  if (nextCode !== undefined && (await _isNextGame(nextCode, gameCode))) {
+  if (nextCode !== undefined && (await _isNextGame(nextCode, id))) {
     handleSuccess(res, { code: nextCode })
     return
   }
-  const createdCode: string | undefined = await _createLobby(res, gameCode)
+  const createdCode: string | undefined = await _createLobby(res, id)
   if (createdCode === undefined) return
   await save(createdCode)
   handleSuccess(res, { code: createdCode })
 }
 
 /**
- * Whether `nextCode` is still the game that follows `gameCode`. It isn't if its lobby was closed:
- * its code may even be another group's game by now, hence the check on `previousCode`. Nor if it
+ * Whether `nextCode` is still the game that follows the game `id`. It isn't if its lobby was closed:
+ * its code may even be another group's game by now, hence the check on `previousGame`. Nor if it
  * is over too. One that has started still is: /joinGame then says so.
  */
-async function _isNextGame(nextCode: string, gameCode: string): Promise<boolean> {
+async function _isNextGame(nextCode: string, id: string): Promise<boolean> {
   const next: any = await getGameData(nextCode)
   const over: string[] = [
     ChamberStatus[ChamberStatus.deleted],
@@ -218,7 +219,7 @@ async function _isNextGame(nextCode: string, gameCode: string): Promise<boolean>
   ]
   return (
     next !== undefined &&
-    next[constants.DATABASE_NODE_PREVIOUS_CODE] === gameCode &&
+    next[constants.DATABASE_NODE_PREVIOUS_GAME] === id &&
     !over.includes(next[constants.DATABASE_NODE_STATUS])
   )
 }

@@ -488,8 +488,8 @@ Gives the lobby that follows a finished game. The first of its players to call t
 lobby and owns it. The others get the same code, which also shows as `nextGameCode` in every
 player's view. The app then joins it with `/joinGame`: its creator gets `ALREADY_IN_GAME`.
 
-If that lobby was closed, or its own game is over, the next call creates a new one. So always call
-this rather than joining `nextGameCode` directly.
+If that lobby closes, `nextGameCode` goes with it, and the next call creates a new one. The same if its
+own game is over. So always call this rather than joining `nextGameCode` directly.
 
 **Request:**
 
