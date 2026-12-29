@@ -6,7 +6,9 @@
  * (clients call /advance at that time). Actions sent during the pause are rejected.
  */
 
-export const SHORT_INTRO_MS: number = 5_000
-export const LONG_INTRO_MS: number = 30_000
+/** Your role for 5 seconds, then 3, 2, 1. The app shares out the time that it gets (its intro.ts). */
+export const SHORT_INTRO_MS: number = 8_000
+/** The rules too: 34 seconds of pages, then 3, 2, 1. */
+export const LONG_INTRO_MS: number = 37_000
 /** How long players see a result (votes, an enacted policy, a power) before the game moves on. */
 export const RESULT_PAUSE_MS: number = 5_000
