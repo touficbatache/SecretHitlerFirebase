@@ -7,14 +7,16 @@
  * - /mergeAccounts gives the other account's games to this one, then deletes the other account. If
  *   both were in the same game, that isn't possible, because one person can't be two of its
  *   players: the player can only choose which account to keep.
- * - /finishMerge marks this account's email as verified, once the app has moved the email to it.
+ * - /finishMerge gives this account the other one's email, already verified, and the password that
+ *   the player chose. The app can't do it: Firebase refuses to add an email that isn't verified yet
+ *   to an account ("email enumeration protection"), which the emulator doesn't do.
  *
  * A request can stop anywhere, and sending the same one again finishes the job. The order of the
  * steps is what makes that true, so change it with care: everything is saved in one write before
  * an account is deleted, and `accountMerges` remembers whose account that was. `accountDeletions`
  * says which account is about to go, so that the one meant to stay is never deleted too.
  *
- * Tokens, emails and player ids are never logged.
+ * Tokens, emails, passwords and player ids are never logged.
  */
 import { createHash } from "crypto"
 
@@ -149,21 +151,37 @@ export async function mergeAccounts(req: Request, res: Response): Promise<void> 
 }
 
 /**
- * POST /finishMerge: the app calls this each time it has added an email to the account. If it is
- * the email of an account merged into this one, and it was verified there, it counts as verified
- * here too. Answers whether the account's email is verified.
+ * POST /finishMerge { email?, password? }: with both, gives this account the email of the one merged
+ * into it, if it was verified there. Firebase then ends the sessions of the account: the app signs in
+ * again. Without them, only marks the email that the account already has as verified, if it is that
+ * one. Answers whether the account's email is verified.
  */
 export async function finishMerge(req: Request, res: Response): Promise<void> {
   try {
-    const { account } = await _signedIn(bearerToken(req))
+    const { account, decoded } = await _signedIn(bearerToken(req))
+    const { email, password } = req.body ?? {}
     const recordRef: Reference = _ref(`${constants.DATABASE_NODE_ACCOUNT_MERGES}/${account.uid}`)
     const record: MergeRecord | null = (await recordRef.get()).val()
-    if (
-      record === null ||
-      !record.emailVerified ||
-      Date.now() - record.createdAt > MERGE_RECORD_MS ||
-      record.emailHash !== _emailHash(account)
-    ) {
+    const isProven: (email: string | undefined) => boolean = (email?: string) =>
+      record !== null &&
+      record.emailVerified &&
+      Date.now() - record.createdAt <= MERGE_RECORD_MS &&
+      record.emailHash === _emailHash(email)
+
+    if (email !== undefined && !account.emailVerified) {
+      if (typeof email !== "string" || typeof password !== "string") {
+        throw new Refusal("INVALID_REQUEST")
+      }
+      // It becomes a way to sign in
+      if (!_isRecent(decoded)) throw new Refusal("RECENT_SIGN_IN_REQUIRED")
+      const isAdded: boolean = isProven(email) && (await _addEmail(account.uid, email, password))
+      // Last, so that the same request can be sent again
+      if (isAdded) await recordRef.remove()
+      handleSuccess(res, { emailVerified: isAdded })
+      return
+    }
+
+    if (!isProven(account.email)) {
       handleSuccess(res, { emailVerified: account.emailVerified })
       return
     }
@@ -173,12 +191,26 @@ export async function finishMerge(req: Request, res: Response): Promise<void> {
     await admin.auth().updateUser(account.uid, { emailVerified: true })
     // The email may have changed since it was compared: the new one was never verified
     let updated: UserRecord = await admin.auth().getUser(account.uid)
-    if (record.emailHash !== _emailHash(updated)) {
+    if (!isProven(updated.email)) {
       updated = await admin.auth().updateUser(account.uid, { emailVerified: false })
     }
     handleSuccess(res, { emailVerified: updated.emailVerified })
   } catch (err: any) {
     _sendFailure(res, err)
+  }
+}
+
+/** Gives this account a verified email and its password. Answers false if another account has it. */
+async function _addEmail(uid: string, email: string, password: string): Promise<boolean> {
+  try {
+    await admin.auth().updateUser(uid, { email, password, emailVerified: true })
+    return true
+  } catch (err: any) {
+    if (err?.code === "auth/email-already-exists") return false
+    if (["auth/invalid-email", "auth/invalid-password"].includes(err?.code)) {
+      throw new Refusal("INVALID_REQUEST")
+    }
+    throw err
   }
 }
 
@@ -527,17 +559,15 @@ function _record(other: UserRecord, keep: Keep): MergeRecord {
   return {
     from: other.uid,
     keep,
-    emailHash: _emailHash(other),
+    emailHash: _emailHash(other.email),
     emailVerified: other.email !== undefined && other.emailVerified,
     createdAt: Date.now(),
   }
 }
 
 /** Enough to recognize the email later, without keeping a copy of it. */
-function _emailHash(account: UserRecord): string {
-  return createHash("sha256")
-    .update((account.email ?? "").toLowerCase())
-    .digest("hex")
+function _emailHash(email: string = ""): string {
+  return createHash("sha256").update(email.toLowerCase()).digest("hex")
 }
 
 /// Reading the games

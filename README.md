@@ -391,7 +391,7 @@ other route `NOT_IN_GAME`, whether or not the game exists. The games a player is
 
 ### ==== Game owner: start the game ====
 
-*⚠️ GAME OWNER ONLY ⚠️*
+_⚠️ GAME OWNER ONLY ⚠️_
 
 **Request:**
 
@@ -431,15 +431,15 @@ decides whether it's their turn (see [the engine's README](functions/src/engine/
 }
 ```
 
-| `action` | Who | When |
-|---|---|---|
-| `{ "type": "nominate", "chancellorId": "[PLAYER_ID]" }` | President | Choosing a Chancellor |
-| `{ "type": "vote", "ja": [BOOLEAN] }` | Every living player, once | Voting |
-| `{ "type": "discard", "policy": "liberal" \| "fascist" }` | President, then Chancellor | Legislative session |
-| `{ "type": "proposeVeto" }` | Chancellor | Discarding, with 5 fascist policies enacted |
-| `{ "type": "answerVeto", "accept": [BOOLEAN] }` | President | A veto was proposed |
-| `{ "type": "usePower", "targetId": "[PLAYER_ID]" }` | President | A presidential power. No target for the policy peek |
-| `{ "type": "endPower" }` | President | Closing the policy peek or the investigation result |
+| `action`                                                  | Who                        | When                                                |
+| --------------------------------------------------------- | -------------------------- | --------------------------------------------------- |
+| `{ "type": "nominate", "chancellorId": "[PLAYER_ID]" }`   | President                  | Choosing a Chancellor                               |
+| `{ "type": "vote", "ja": [BOOLEAN] }`                     | Every living player, once  | Voting                                              |
+| `{ "type": "discard", "policy": "liberal" \| "fascist" }` | President, then Chancellor | Legislative session                                 |
+| `{ "type": "proposeVeto" }`                               | Chancellor                 | Discarding, with 5 fascist policies enacted         |
+| `{ "type": "answerVeto", "accept": [BOOLEAN] }`           | President                  | A veto was proposed                                 |
+| `{ "type": "usePower", "targetId": "[PLAYER_ID]" }`       | President                  | A presidential power. No target for the policy peek |
+| `{ "type": "endPower" }`                                  | President                  | Closing the policy peek or the investigation result |
 
 `actionId` is optional but recommended (up to 64 letters, digits, `-` or `_`). Once a move has
 succeeded, sending the same request again with the same `actionId` gets the same response and
@@ -618,17 +618,24 @@ they kept.
 
 **3. The email**
 
-The app then adds the email to this account, and calls:
-
 `POST /finishMerge/`
 
-```
-NO BODY
+```json
+{
+  "email": "[EMAIL OF THE OTHER ACCOUNT]",
+  "password": "[THE ONE TO SIGN IN WITH FROM NOW ON]"
+}
 ```
 
 The response is `{ "emailVerified": [BOOLEAN] }`. If it's the email of an account merged in the last
-24 hours, and it was verified there, it's verified here too. Otherwise nothing changes, and the app
-sends the usual verification email. It can be called after any change of email.
+24 hours, and it was verified there, this account gets it, already verified, with the password. Firebase
+then ends its sessions, so the app signs in again with both. Otherwise nothing changes, and the answer is
+`false`. The sign-in must be less than 10 minutes old (`RECENT_SIGN_IN_REQUIRED`).
+
+The app can't add the email itself: see [`docs/testing.md`](docs/testing.md#what-the-auth-emulator-doesnt-do).
+
+Without a body, it only answers whether the account's email is verified, and marks it as verified if it
+is the one of an account merged in the last 24 hours.
 
 ### ==== GAME END ====
 
@@ -657,28 +664,28 @@ content-type: application/json
 { "error": { "code": "NOT_YOUR_TURN", "message": "It's not this player's turn" } }
 ```
 
-| Code | Status | Meaning |
-|---|---|---|
-| `UNAUTHENTICATED` | 401 | Not logged in, or the login token is invalid |
-| `INVALID_REQUEST` | 400 | A field is missing or has the wrong type, the game code isn't 6 digits, or the player has no nickname to create or join a game with |
-| `GAME_NOT_FOUND` | 404 | No game with this code |
-| `NOT_IN_GAME` | 403 | The player isn't in this game, or has tried too many codes of games they aren't in |
-| `NOT_OWNER` | 403 | Only the game's owner can do this |
-| `NOT_YOUR_TURN` | 403 | Another player has to act now |
-| `WRONG_PHASE` | 409 | The game has moved on, or hasn't started: the move was meant for another phase. For `/playAgain`, the game isn't over |
-| `PAUSED` | 409 | A result is showing: moves resume when the pause is over |
-| `GAME_BUSY` | 409 | Another request on this game took more than 15 seconds, or this one ran out of time before saving. The move was not played: retrying is safe. For a merge: one of the accounts or games is in use, and the same request can be sent again |
-| `ALREADY_IN_GAME` | 409 | The player already joined this game |
-| `GAME_FULL` | 409 | The game has 10 players |
-| `GAME_STARTED` | 409 | The game has already started |
-| `INELIGIBLE` | 422 | This player can't be chosen: dead, term-limited, investigated before... |
-| `INVALID_ACTION` | 422 | This move isn't possible, like discarding a policy that isn't in hand |
-| `NOT_ENOUGH_PLAYERS` | 422 | A game needs at least 5 players |
-| `RATE_LIMITED` | 429 | This account created 10 games, or tried 30 codes of games it isn't in, in the last hour. It can go on when the oldest is an hour old |
-| `EMAIL_REQUIRED` | 403 | Creating or joining a game needs a verified email on the account. Playing on in a game doesn't |
-| `OTHER_ACCOUNT_UNPROVEN` | 403 | For a merge: the other account's token is missing, not valid, too old or from a sign-in by phone, or that account no longer exists. Not a 401, which is about the account that sends the request |
-| `RECENT_SIGN_IN_REQUIRED` | 403 | For a merge: the player signed in to this account more than 10 minutes ago |
-| `PHONE_REQUIRED` | 403 | For a merge: this account has no phone number |
-| `UNFINISHED_GAME` | 409 | For a merge: one of the accounts is in a game that is still being played |
-| `SHARED_GAME` | 409 | For a merge: both accounts were in the same game, so they can't be put together |
-| `INTERNAL` | 500 | Something went wrong. The details are only in the function logs |
+| Code                      | Status | Meaning                                                                                                                                                                                                                                   |
+| ------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNAUTHENTICATED`         | 401    | Not logged in, or the login token is invalid                                                                                                                                                                                              |
+| `INVALID_REQUEST`         | 400    | A field is missing or has the wrong type, the game code isn't 6 digits, or the player has no nickname to create or join a game with                                                                                                       |
+| `GAME_NOT_FOUND`          | 404    | No game with this code                                                                                                                                                                                                                    |
+| `NOT_IN_GAME`             | 403    | The player isn't in this game, or has tried too many codes of games they aren't in                                                                                                                                                        |
+| `NOT_OWNER`               | 403    | Only the game's owner can do this                                                                                                                                                                                                         |
+| `NOT_YOUR_TURN`           | 403    | Another player has to act now                                                                                                                                                                                                             |
+| `WRONG_PHASE`             | 409    | The game has moved on, or hasn't started: the move was meant for another phase. For `/playAgain`, the game isn't over                                                                                                                     |
+| `PAUSED`                  | 409    | A result is showing: moves resume when the pause is over                                                                                                                                                                                  |
+| `GAME_BUSY`               | 409    | Another request on this game took more than 15 seconds, or this one ran out of time before saving. The move was not played: retrying is safe. For a merge: one of the accounts or games is in use, and the same request can be sent again |
+| `ALREADY_IN_GAME`         | 409    | The player already joined this game                                                                                                                                                                                                       |
+| `GAME_FULL`               | 409    | The game has 10 players                                                                                                                                                                                                                   |
+| `GAME_STARTED`            | 409    | The game has already started                                                                                                                                                                                                              |
+| `INELIGIBLE`              | 422    | This player can't be chosen: dead, term-limited, investigated before...                                                                                                                                                                   |
+| `INVALID_ACTION`          | 422    | This move isn't possible, like discarding a policy that isn't in hand                                                                                                                                                                     |
+| `NOT_ENOUGH_PLAYERS`      | 422    | A game needs at least 5 players                                                                                                                                                                                                           |
+| `RATE_LIMITED`            | 429    | This account created 10 games, or tried 30 codes of games it isn't in, in the last hour. It can go on when the oldest is an hour old                                                                                                      |
+| `EMAIL_REQUIRED`          | 403    | Creating or joining a game needs a verified email on the account. Playing on in a game doesn't                                                                                                                                            |
+| `OTHER_ACCOUNT_UNPROVEN`  | 403    | For a merge: the other account's token is missing, not valid, too old or from a sign-in by phone, or that account no longer exists. Not a 401, which is about the account that sends the request                                          |
+| `RECENT_SIGN_IN_REQUIRED` | 403    | For a merge: the player signed in to this account more than 10 minutes ago                                                                                                                                                                |
+| `PHONE_REQUIRED`          | 403    | For a merge: this account has no phone number                                                                                                                                                                                             |
+| `UNFINISHED_GAME`         | 409    | For a merge: one of the accounts is in a game that is still being played                                                                                                                                                                  |
+| `SHARED_GAME`             | 409    | For a merge: both accounts were in the same game, so they can't be put together                                                                                                                                                           |
+| `INTERNAL`                | 500    | Something went wrong. The details are only in the function logs                                                                                                                                                                           |

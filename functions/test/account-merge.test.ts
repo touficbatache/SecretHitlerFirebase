@@ -15,7 +15,12 @@ import * as express from "express"
 import * as admin from "firebase-admin"
 import { Auth, DeleteUsersResult, UserRecord } from "firebase-admin/lib/auth"
 
-import { DELETION_MAX_MS, MERGE_RECORD_MS, QUIET_GAME_MS } from "../src/account-merge"
+import {
+  DELETION_MAX_MS,
+  MERGE_RECORD_MS,
+  QUIET_GAME_MS,
+  RECENT_SIGN_IN_MS,
+} from "../src/account-merge"
 import { gamesOfPlayer } from "../src/game-index"
 import { archiveGame } from "../src/game-store"
 import { acquireGameLock, GameLock, lockDatabase, releaseGameLock } from "../src/handlers/game-lock"
@@ -1378,6 +1383,75 @@ test("the email of a merged account stays verified, once", async () => {
     const token: string = await signInByEmail(other.email)
     assert.deepEqual(await post("finishMerge", token), { emailVerified: false })
   }
+})
+
+test("the account gets the verified email and the password, and the app signs in with them", async () => {
+  for (const keep of ["both", "this"] as Keep[]) {
+    const [sam, other]: Player[] = await phoneAndEmail()
+    if (keep === "this") await putGameOf("180002", { 1: sam.uid, 3: other.uid })
+    assert.deepEqual(await merge(sam, other, keep), {})
+    const email: string = other.email.toUpperCase()
+    const added: object = { email, password: "password" }
+    assert.deepEqual(await post("finishMerge", sam.token, added), { emailVerified: true }, keep)
+    assert.equal(await read(`accountMerges/${sam.uid}`), null)
+    const user: UserRecord = await realAuth.getUser(sam.uid)
+    assert.ok(user.phoneNumber === sam.phone && user.emailVerified && user.displayName === "sam")
+    assert.ok(user.email === other.email.toLowerCase())
+
+    const token: string = await signInByEmail(other.email)
+    assert.ok((await realAuth.verifyIdToken(token, true)).uid === sam.uid, "the same account")
+    // Sent again, it changes nothing: neither the email nor the password
+    const again: object = { email: "someone@example.com", password: "another" }
+    assert.deepEqual(await post("finishMerge", token, again), { emailVerified: true }, "again")
+    await signInByEmail(other.email)
+  }
+})
+
+test("an account doesn't get an email that no recent merge proves, or that isn't free", async () => {
+  for (const what of ["no merge", "another email", "too old", "wasn't verified", "taken"]) {
+    const [sam]: Player[] = await phoneAndEmail()
+    const other: Player = await account({ emailVerified: what !== "wasn't verified" })
+    let { email } = other
+    if (what === "no merge") email = `free${++accountCount}@example.com`
+    else assert.deepEqual(await merge(sam, other, "both"), {})
+    if (what === "another email") email = `free${++accountCount}@example.com`
+    if (what === "too old") {
+      await write(`accountMerges/${sam.uid}/createdAt`, Date.now() - MERGE_RECORD_MS - 1000)
+    }
+    if (what === "taken") await realAuth.createUser({ email })
+    const record: any = await read(`accountMerges/${sam.uid}`)
+    const answer: any = await post("finishMerge", sam.token, { email, password: "password" })
+    assert.deepEqual(answer, { emailVerified: false }, what)
+    const user: UserRecord = await realAuth.getUser(sam.uid)
+    assert.ok(user.email === undefined && !user.emailVerified, what)
+    assert.ok(same(await read(`accountMerges/${sam.uid}`), record), `${what}: nothing changes`)
+  }
+})
+
+test("adding the email needs a recent sign-in and a real password", async () => {
+  const [sam, other]: Player[] = await phoneAndEmail()
+  assert.deepEqual(await merge(sam, other, "both"), {})
+  const { email } = other
+  for (const body of [{ email }, { email, password: 1 }, { email: {}, password: "password" }]) {
+    await refused(() => post("finishMerge", sam.token, body), [400, "INVALID_REQUEST"], "body", [
+      sam,
+    ])
+  }
+  const short: object = { email, password: "short" }
+  await refused(() => post("finishMerge", sam.token, short), [400, "INVALID_REQUEST"], "short", [
+    sam,
+  ])
+
+  const { verifyIdToken } = auth
+  auth.verifyIdToken = async (token: string, checkRevoked?: boolean) => {
+    const decoded: any = await verifyIdToken(token, checkRevoked)
+    return { ...decoded, auth_time: decoded.auth_time - RECENT_SIGN_IN_MS / 1000 - 1 }
+  }
+  const added: object = { email, password: "password" }
+  const old: [number, string] = [403, "RECENT_SIGN_IN_REQUIRED"]
+  await refused(() => post("finishMerge", sam.token, added), old, "an old sign-in", [sam])
+  auth.verifyIdToken = verifyIdToken
+  assert.deepEqual(await post("finishMerge", sam.token, added), { emailVerified: true })
 })
 
 test("an email isn't marked as verified without a recent merge that proves it", async () => {
