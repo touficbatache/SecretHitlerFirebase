@@ -34,3 +34,16 @@ app's repository has the same one: change both together.
 ## The database rules
 
 The app's tests have a copy of `database.rules.json`, in `tests/e2e/`. Update it when the rules change.
+
+## What the Auth emulator doesn't do
+
+The project has Firebase's "email enumeration protection". Checked on the real Firebase on 2026-12-30:
+
+- It refuses to add an email and a password to an account that exists (`linkWithCredential`), with
+  `OPERATION_NOT_ALLOWED : Please verify the new email before changing email`. The emulator accepts it, so
+  the tests passed while nobody with a phone number could add their email. Only the API can do it
+  (`/finishMerge`).
+- When the API changes the email or the password of an account, its sessions end: the app signs in again.
+- `unlink` takes the password off an account, but its email stays. The emulator takes off both.
+
+So try whatever changes an account's email on the real Firebase too, with a throwaway account.
