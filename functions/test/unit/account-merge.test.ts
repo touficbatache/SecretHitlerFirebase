@@ -13,6 +13,7 @@ import {
   finishMerge,
   mergeAccounts,
   previewMerge,
+  removeEmail,
   RECENT_SIGN_IN_MS,
   renamedPaths,
 } from "../../src/account-merge"
@@ -221,7 +222,7 @@ test("both sign-ins must be recent", async () => {
 
 test("a session that was ended proves nothing, for either account", async () => {
   accounts["this-token"].isRevoked = true
-  for (const route of [previewMerge, mergeAccounts, finishMerge]) {
+  for (const route of [previewMerge, mergeAccounts, finishMerge, removeEmail]) {
     assert.deepEqual(await call(route), [401, "UNAUTHENTICATED"], route.name)
   }
   accounts["this-token"].isRevoked = false

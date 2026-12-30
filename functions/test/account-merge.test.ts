@@ -13,7 +13,7 @@ import { after, before, beforeEach, test, TestContext } from "node:test"
 
 import * as express from "express"
 import * as admin from "firebase-admin"
-import { Auth, DeleteUsersResult, UserRecord } from "firebase-admin/lib/auth"
+import { Auth, DeleteUsersResult, UserInfo, UserRecord } from "firebase-admin/lib/auth"
 
 import {
   DELETION_MAX_MS,
@@ -1452,6 +1452,50 @@ test("adding the email needs a recent sign-in and a real password", async () => 
   await refused(() => post("finishMerge", sam.token, added), old, "an old sign-in", [sam])
   auth.verifyIdToken = verifyIdToken
   assert.deepEqual(await post("finishMerge", sam.token, added), { emailVerified: true })
+})
+
+test("an email is taken off an account, which keeps its phone number and its session", async () => {
+  const stranger: Player = await account()
+  assert.deepEqual(await post("removeEmail", stranger.token), { removed: true })
+  const user: UserRecord = await realAuth.getUser(stranger.uid)
+  assert.ok(
+    user.email === undefined && !user.emailVerified,
+    "no email, and no mark for the next one",
+  )
+  assert.ok(user.phoneNumber === stranger.phone && user.displayName !== undefined)
+  assert.deepEqual(
+    user.providerData.map(({ providerId }: UserInfo) => providerId),
+    ["phone"],
+  )
+  await realAuth.verifyIdToken(stranger.token, true) // still signed in
+  assert.deepEqual(await post("removeEmail", stranger.token), { removed: true }, "again")
+
+  // Another account can have it, and this one can have another
+  await realAuth.createUser({ email: stranger.email })
+  const other: Player = await account({ phoneNumber: undefined })
+  const sam: Player = { ...stranger, token: await signInByPhone(stranger.phone) }
+  assert.deepEqual(await merge(sam, other, "both"), {})
+  const added: object = { email: other.email, password: "password" }
+  assert.deepEqual(await post("finishMerge", sam.token, added), { emailVerified: true })
+  assert.ok((await realAuth.getUser(sam.uid)).email === other.email.toLowerCase())
+})
+
+test("the only way into an account isn't taken off it", async (t: TestContext) => {
+  silence(t)
+  const noPhone: Player = await account({ phoneNumber: undefined })
+  await refused(() => post("removeEmail", noPhone.token), [403, "PHONE_REQUIRED"], "phone", [
+    noPhone,
+  ])
+  for (const token of [undefined, "abc"]) {
+    await refused(() => post("removeEmail", token), [401, "UNAUTHENTICATED"], "token")
+  }
+
+  const withGoogle: Player = await account()
+  await realAuth.updateUser(withGoogle.uid, {
+    providerToLink: { providerId: "google.com", uid: "google", email: withGoogle.email },
+  })
+  assert.deepEqual(await post("removeEmail", withGoogle.token), { removed: false })
+  assert.ok((await realAuth.getUser(withGoogle.uid)).email === withGoogle.email.toLowerCase())
 })
 
 test("an email isn't marked as verified without a recent merge that proves it", async () => {

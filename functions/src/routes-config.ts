@@ -1,6 +1,6 @@
 import { Application, RequestHandler } from "express"
 
-import { finishMerge, mergeAccounts, previewMerge } from "./account-merge"
+import { finishMerge, mergeAccounts, previewMerge, removeEmail } from "./account-merge"
 import { isAuthenticatedHandler } from "./auth/authenticated"
 import { displayNameHandler } from "./auth/display-name"
 import { getActivePublicGames, getGamesForUser } from "./game-info-controller"
@@ -104,4 +104,5 @@ export function routesConfig(app: Application): void {
   app.post("/previewMerge", [previewMerge])
   app.post("/mergeAccounts", [mergeAccounts])
   app.post("/finishMerge", [finishMerge])
+  app.post("/removeEmail", [removeEmail])
 }

@@ -44,6 +44,8 @@ The project has Firebase's "email enumeration protection". Checked on the real F
   the tests passed while nobody with a phone number could add their email. Only the API can do it
   (`/finishMerge`).
 - When the API changes the email or the password of an account, its sessions end: the app signs in again.
-- `unlink` takes the password off an account, but its email stays. The emulator takes off both.
+- `unlink` takes the password off an account, but its email stays, and nobody else can use it. The emulator
+  takes off both. The API removes the email (`/removeEmail`), with a request that the Admin SDK doesn't have.
+  The mark that the email is verified has to be taken off too.
 
 So try whatever changes an account's email on the real Firebase too, with a throwaway account.

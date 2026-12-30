@@ -315,8 +315,8 @@ test("only newGame, joinGame and playAgain load the name, after the login check 
     routes[path].includes(displayNameHandler),
   )
   assert.deepEqual(withName.sort(), ["/joinGame", "/newGame", "/playAgain"])
-  // The merge routes check the login themselves (see account-merge.test.ts)
-  const mergeRoutes: string[] = ["/previewMerge", "/mergeAccounts", "/finishMerge"]
+  // The routes of account-merge.ts check the login themselves (see account-merge.test.ts)
+  const mergeRoutes: string[] = ["/previewMerge", "/mergeAccounts", "/finishMerge", "/removeEmail"]
   for (const [path, handlers] of Object.entries(routes)) {
     const isMergeRoute: boolean = mergeRoutes.includes(path)
     assert.equal(handlers.includes(isAuthenticatedHandler), !isMergeRoute, `${path}: the login`)
