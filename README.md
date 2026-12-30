@@ -637,6 +637,19 @@ The app can't add the email itself: see [`docs/testing.md`](docs/testing.md#what
 Without a body, it only answers whether the account's email is verified, and marks it as verified if it
 is the one of an account merged in the last 24 hours.
 
+**An email on somebody else's account**
+
+`POST /removeEmail/`
+
+```
+NO BODY
+```
+
+With the ID token of the account that has the player's email by mistake. That account loses the email and
+its password, and keeps its phone number, its games and its session. The response is
+`{ "removed": [BOOLEAN] }`: `false` if it also opens with Google, and nothing changes then. An account
+without a phone number gets `PHONE_REQUIRED`, since the email is the only way into it.
+
 ### ==== GAME END ====
 
 Game will end automatically and a team will win depending on one of these conditions:

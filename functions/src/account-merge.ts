@@ -10,6 +10,8 @@
  * - /finishMerge gives this account the other one's email, already verified, and the password that
  *   the player chose. The app can't do it: Firebase refuses to add an email that isn't verified yet
  *   to an account ("email enumeration protection"), which the emulator doesn't do.
+ * - /removeEmail takes the email off an account that isn't the player's, so that they can have it.
+ *   Firebase leaves it on the account when the app takes the password off.
  *
  * A request can stop anywhere, and sending the same one again finishes the job. The order of the
  * steps is what makes that true, so change it with care: everything is saved in one write before
@@ -22,7 +24,7 @@ import { createHash } from "crypto"
 
 import { Request, Response } from "express"
 import * as admin from "firebase-admin"
-import { DecodedIdToken, DeleteUsersResult, UserRecord } from "firebase-admin/lib/auth"
+import { DecodedIdToken, DeleteUsersResult, UserInfo, UserRecord } from "firebase-admin/lib/auth"
 
 import { bearerToken } from "./auth/authenticated"
 import * as constants from "./constants"
@@ -198,6 +200,53 @@ export async function finishMerge(req: Request, res: Response): Promise<void> {
   } catch (err: any) {
     _sendFailure(res, err)
   }
+}
+
+/**
+ * POST /removeEmail: takes the email and its password off the account of this token, which keeps its
+ * phone number to sign in with, and its session. Answers whether it has no email any more: one that
+ * also opens with Google keeps it. Can be sent again.
+ */
+export async function removeEmail(req: Request, res: Response): Promise<void> {
+  try {
+    const { account } = await _signedIn(bearerToken(req))
+    if (!account.phoneNumber) throw new Refusal("PHONE_REQUIRED")
+    if (account.providerData.some(({ providerId }: UserInfo) => providerId === "google.com")) {
+      handleSuccess(res, { removed: false })
+      return
+    }
+    if (account.email !== undefined) await _takeEmailOff(account.uid)
+    handleSuccess(res, { removed: true })
+  } catch (err: any) {
+    _sendFailure(res, err)
+  }
+}
+
+/** The Admin SDK can't remove an email, only change it: this is the request it would send. */
+async function _takeEmailOff(uid: string): Promise<void> {
+  const emulator: string | undefined = process.env.FIREBASE_AUTH_EMULATOR_HOST
+  const host: string = emulator
+    ? `http://${emulator}/identitytoolkit.googleapis.com`
+    : "https://identitytoolkit.googleapis.com"
+  const token: string = emulator
+    ? "owner"
+    : (await admin.credential.applicationDefault().getAccessToken()).access_token
+  const project: string | undefined = admin.app().options.projectId ?? process.env.GCLOUD_PROJECT
+  const answer: globalThis.Response = await fetch(
+    `${host}/v1/projects/${project}/accounts:update`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        localId: uid,
+        deleteAttribute: ["EMAIL"],
+        deleteProvider: ["password"],
+        // This mark would stay, for the next email
+        emailVerified: false,
+      }),
+    },
+  )
+  if (!answer.ok) throw new Error(`Taking an email off an account failed: ${answer.status}`)
 }
 
 /** Gives this account a verified email and its password. Answers false if another account has it. */
